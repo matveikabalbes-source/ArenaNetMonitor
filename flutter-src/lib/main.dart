@@ -292,7 +292,8 @@ class _HomeShellState extends State<HomeShell> {
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Библиотека пуста — нажми кнопку поиска' : 'Библиотека: ${_profiles.length} туннелей'; }); }
       // Do not silently establish a VPN tunnel during app startup.
       // The user controls connection exclusively with the main power button.
-    } catch (e) {
+    } catch (e, st) {
+      _recordError('app_initialization', e, st);
       if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
     }
   }
@@ -392,10 +393,11 @@ class _HomeShellState extends State<HomeShell> {
         _status == SingBoxConnectionStatus.disconnecting) {
       _manualStop = true;
       _notifiedRoute = false;
+      _recordEvent('VPN_DISCONNECT_REQUEST user_action=true');
       setState(() { _busy = true; _searching = false; _message = 'Отключаем VPN…'; });
       try {
         await SingBox.instance.disconnect();
-          if (mounted) setState(() => _message = 'VPN отключён');
+        if (mounted) setState(() => _message = 'VPN отключён');
       } catch (e) {
         _recordError('vpn_disconnect', e, StackTrace.current);
         if (mounted) setState(() => _message = 'Ошибка отключения: $e');
@@ -406,6 +408,7 @@ class _HomeShellState extends State<HomeShell> {
     }
 
     _manualStop = false;
+    _recordEvent('VPN_CONNECT_BUTTON_PRESSED');
     setState(() { _busy = true; _message = 'Подключаем VPN…'; });
     try {
       _profiles = await SingBox.instance.getServerConfigs();
@@ -469,6 +472,7 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     _manualStop = false;
+    _recordEvent('SEARCH_REQUESTED candidatesPerRun=$_candidateCount');
     setState(() { _searching = true; _scanProgress = 0; _scanTotal = 0; _bestProfiles = []; _message = 'Отключаем VPN перед безопасной проверкой…'; });
     try {
       // Candidate probing must happen with the Android VPN stopped. sing_box
