@@ -608,7 +608,9 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _library() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('БИБЛИОТЕКА ТУННЕЛЕЙ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-    const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),\n    const SizedBox(height: 6),\n    const Text('RTT и сбои — контрольные HTTP-пробы через туннель, не игровой ping и не потери игровых UDP-пакетов.', style: TextStyle(color: muted, fontSize: 12)),
+    const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
+    const SizedBox(height: 6),
+    const Text('RTT и сбои — контрольные HTTP-пробы через туннель, не игровой ping и не потери игровых UDP-пакетов.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 14),
     FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),
     if (_results.any((r) => r.success)) OutlinedButton.icon(onPressed: _busy ? null : _connectBest, icon: const Icon(Icons.flash_on), label: const Text('ПОДКЛЮЧИТЬ ЛУЧШИЙ МАРШРУТ')),
@@ -620,7 +622,9 @@ class _HomeShellState extends State<HomeShell> {
   Widget _searchPage() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('АВТОМАТИЧЕСКИЙ ПОИСК', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 8),
-    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),\n    const SizedBox(height: 6),\n    const Text('Измерения показывают качество маршрута до контрольного узла. Игровой ping и реальные потери Arena Breakout этим не подменяются.', style: TextStyle(color: muted, fontSize: 12)),
+    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),
+    const SizedBox(height: 6),
+    const Text('Измерения показывают качество маршрута до контрольного узла. Игровой ping и реальные потери Arena Breakout этим не подменяются.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 12),
     SegmentedButton<int>(
       segments: const [
@@ -695,7 +699,17 @@ class AdminPage extends StatelessWidget {
             backgroundColor: panel,
             title: const Text('Лицензии и сведения'),
             content: SizedBox(width: 520, height: 420, child: SingleChildScrollView(
-              child: SelectableText('Arena Route VPN uses GPL-3.0-or-later components.\n\nThe software is provided WITHOUT ANY WARRANTY. You may copy and modify it under the GPL terms.\n\nSource: https://github.com/matveikabalbes-source/ArenaNetMonitor/tree/arena-route-vpn\n\nTHIRD-PARTY NOTICES\n$notices\n\nFULL GPL-3.0 LICENSE\n$license'),
+              child: SelectableText('Arena Route VPN uses GPL-3.0-or-later components.
+
+The software is provided WITHOUT ANY WARRANTY. You may copy and modify it under the GPL terms.
+
+Source: https://github.com/matveikabalbes-source/ArenaNetMonitor/tree/arena-route-vpn
+
+THIRD-PARTY NOTICES
+$notices
+
+FULL GPL-3.0 LICENSE
+$license'),
             )),
             actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Закрыть'))],
           ));
