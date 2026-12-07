@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -32,6 +33,8 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     override fun onCreate() {
         super.onCreate()
+        publish("Голосовая служба создана. Подготавливаю микрофон…")
+        try {
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(channelId, "JARVIS — голосовое ожидание", NotificationManager.IMPORTANCE_LOW)
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -39,8 +42,8 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         val notification = if (Build.VERSION.SDK_INT >= 26)
             Notification.Builder(this, channelId).setContentTitle("JARVIS активен").setContentText("Ожидаю команду «Джарвис»").setSmallIcon(android.R.drawable.ic_btn_speak_now).build()
         else Notification.Builder(this).setContentTitle("JARVIS активен").setContentText("Ожидаю команду").setSmallIcon(android.R.drawable.ic_btn_speak_now).build()
-        startForeground(41, notification)
-        publish("Запускаю голосовые системы…")
+        if (Build.VERSION.SDK_INT >= 29) startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(41, notification)
+        publish("Служба активна. Запускаю синтез речи…")
         tts = TextToSpeech(this, this)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) { publish("Джарвис отвечает", true) }
@@ -57,10 +60,26 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             publish("На устройстве нет службы распознавания речи")
         } else {
+            publish("Служба распознавания найдена. Создаю распознаватель…")
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { it.setRecognitionListener(this) }
-            publish("Распознавание запущено. Скажите «Джарвис»")
+            publish("Распознаватель создан. Включаю микрофон…")
             listen()
         }
+        } catch (e: SecurityException) {
+            publish("Android запретил запуск микрофона: проверьте разрешение и системный доступ к микрофону")
+            stopSelf()
+        } catch (e: Exception) {
+            publish("Сбой запуска голосовой службы: ${e.javaClass.simpleName}: ${e.message ?: "без подробностей"}")
+            stopSelf()
+        } catch (e: Throwable) {
+            publish("Критический сбой голосовой службы: ${e.javaClass.simpleName}")
+            stopSelf()
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        publish("Команда запуска получена. Проверяю голосовые компоненты…")
+        return START_STICKY
     }
 
     private fun publish(message: String, speaking: Boolean = false) {
@@ -81,11 +100,17 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         }
         try {
             listening = true
+            publish("Отправляю команду системному распознавателю…")
             recognizer?.startListening(intent)
-            publish(if (waitingForCommand) "Слушаю вашу команду…" else "Ожидаю слово «Джарвис»")
+            publish("Команда принята. Жду подтверждения готовности микрофона…")
+            handler.postDelayed({ if (listening) publish("Распознаватель не подтвердил готовность микрофона. Проверьте системную службу речи и доступ к микрофону") }, 5000)
+        } catch (e: SecurityException) {
+            listening = false
+            publish("Нет доступа к микрофону: ${e.message ?: "Android отклонил запрос"}")
+            restartListening(1800)
         } catch (e: Exception) {
             listening = false
-            publish("Не удалось включить микрофон распознавания: ${e.javaClass.simpleName}")
+            publish("Не удалось включить распознавание: ${e.javaClass.simpleName}: ${e.message ?: "без подробностей"}")
             restartListening(1800)
         }
     }
