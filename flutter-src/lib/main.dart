@@ -774,7 +774,7 @@ class AdminPage extends StatelessWidget {
             backgroundColor: panel,
             title: const Text('Лицензии и сведения'),
             content: SizedBox(width: 520, height: 420, child: SingleChildScrollView(
-              child: SelectableText('Arena Route VPN uses GPL-3.0-or-later components.
+              child: SelectableText('''Arena Route VPN uses GPL-3.0-or-later components.
 
 The software is provided WITHOUT ANY WARRANTY. You may copy and modify it under the GPL terms.
 
@@ -784,7 +784,7 @@ THIRD-PARTY NOTICES
 $notices
 
 FULL GPL-3.0 LICENSE
-$license'),
+$license'''),
             )),
             actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Закрыть'))],
           ));
