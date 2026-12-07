@@ -551,8 +551,8 @@ class _HomeShellState extends State<HomeShell> {
       onTap: _busy ? null : _toggleVpn,
       borderRadius: BorderRadius.circular(100),
       child: AnimatedContainer(duration: const Duration(milliseconds: 200), width: 150, height: 150,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: _connected ? orange : const Color(0xFF555B64),
-          boxShadow: _connected ? [BoxShadow(color: orange.withValues(alpha: .35), blurRadius: 30, spreadRadius: 4)] : []),
+        decoration: BoxDecoration(shape: BoxShape.circle, color: _connected && !_searching ? orange : const Color(0xFF555B64),
+          boxShadow: _connected && !_searching ? [BoxShadow(color: orange.withValues(alpha: .35), blurRadius: 30, spreadRadius: 4)] : []),
         child: _busy ? const Padding(padding: EdgeInsets.all(52), child: CircularProgressIndicator(color: Colors.white))
           : const Icon(Icons.power_settings_new, size: 76, color: Colors.white)),
     )),
