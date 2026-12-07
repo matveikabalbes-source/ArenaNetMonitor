@@ -198,6 +198,44 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    private fun refreshTechnicalReport() {
+        val dir = File(getExternalFilesDir(null), "reports")
+        val report = dir.listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
+        if (report == null) { latestRawReport = "ОТЧЁТ НЕ НАЙДЕН. Сначала запусти диагностику и останови её после игры."; technicalText.text = latestRawReport; return }
+        val raw = try { report.readText() } catch (e: Exception) { "Ошибка чтения CSV: ${e.message}" }
+        val capturesDir = File(getExternalFilesDir(null), "captures")
+        val captures = capturesDir.listFiles()?.count { it.extension.equals("jpg", true) } ?: 0
+        latestRawReport = "ARENA NET MONITOR — TECHNICAL EXPORT\nФайл: ${report.name}\nРазмер: ${report.length()} bytes\nСохранено кадров: $captures\nПакет игры: $gamePackage\nВАЖНО: DNS/TCP — контрольные проверки, не игровой ping и не измерение потери игровых пакетов.\nЗахват экрана пока сохраняет кадры периодически и не распознаёт попадания автоматически.\n=== RAW CSV ===\n$raw\n=== END ===\n"
+        technicalText.text = latestRawReport
+    }
+
+    private fun copyTechnicalReport() {
+        refreshTechnicalReport()
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Arena Net Monitor report", latestRawReport))
+        Toast.makeText(this, "Технический отчёт скопирован", Toast.LENGTH_LONG).show()
+    }
+
+    private fun saveTechnicalReport() {
+        refreshTechnicalReport()
+        pendingExportText = latestRawReport
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "ArenaNetMonitor_technical_report.txt")
+        }
+        startActivityForResult(intent, exportRequest)
+    }
+
+    private fun shareTechnicalReport() {
+        refreshTechnicalReport()
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Arena Net Monitor — технический отчёт")
+            putExtra(Intent.EXTRA_TEXT, latestRawReport)
+        }
+        startActivity(Intent.createChooser(send, "Отправить технический отчёт"))
+    }
     private fun refreshReport() {
         val dir = File(getExternalFilesDir(null), "reports")
         val report = dir.listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
@@ -221,6 +259,15 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == exportRequest && resultCode == RESULT_OK && data?.data != null) {
+            try {
+                contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingExportText.toByteArray(Charsets.UTF_8)) }
+                Toast.makeText(this, "Отчёт сохранён", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(this, "Не удалось сохранить отчёт: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+            return
+        }
         if (requestCode == captureRequest && resultCode == RESULT_OK && data != null) {
             val i = Intent(this, CaptureService::class.java).apply {
                 action = CaptureService.ACTION_START
