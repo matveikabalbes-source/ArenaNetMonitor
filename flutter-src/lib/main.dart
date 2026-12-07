@@ -532,7 +532,7 @@ class _HomeShellState extends State<HomeShell> {
         setState(() => _message = 'Проверка завершена: рабочих узлов нет. VPN не подключён.');
       }
     }
-    } finally {
+    finally {
       // A scan operation may finish after the first disconnect request. Stop once
       // more here so a late connectToServers completion cannot leave the VPN alive.
       if (_manualStop) {
