@@ -699,13 +699,13 @@ class _HomeShellState extends State<HomeShell> {
       _scanTotal = scanProfiles.length;
       _message = 'Проверяем ${scanProfiles.length} узлов из всех добавленных источников без включения системного VPN…';
     });
-    _recordEvent('SEARCH_STARTED total=${scanProfiles.length} warp_candidates=${warpProfiles.length} imported_profiles=${_profiles.length} concurrency=4 batch=16 tunnel=OFF');
+    _recordEvent('SEARCH_STARTED total=${scanProfiles.length} warp_candidates=${warpProfiles.length} imported_profiles=${_profiles.length} concurrency=4 batch=64 tunnel=OFF');
     final byId = {for (final p in scanProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
     var persistedSinceLast = 0;
-    for (var start = 0; start < scanProfiles.length; start += 16) {
+    for (var start = 0; start < scanProfiles.length; start += 64) {
       if (_manualStop) { await SingBox.instance.disconnect(); return; }
-      final batch = scanProfiles.skip(start).take(16).toList();
+      final batch = scanProfiles.skip(start).take(64).toList();
       await for (final result in SingBox.instance.pingServers(
         batch, concurrency: 4, timeout: const Duration(seconds: 5),
       )) {
@@ -933,9 +933,9 @@ class _HomeShellState extends State<HomeShell> {
         _recordEvent('VPN_DISCONNECTED_FOR_LIBRARY_SCAN');
       }
       final byId = {for (final p in _profiles) p.id: p};
-      for (var start = 0; start < _profiles.length; start += 16) {
+      for (var start = 0; start < _profiles.length; start += 64) {
         if (_manualStop) break;
-        final batch = _profiles.skip(start).take(16).toList();
+        final batch = _profiles.skip(start).take(64).toList();
         await for (final result in SingBox.instance.pingServers(
           batch, concurrency: 2, timeout: const Duration(seconds: 5),
         )) {
