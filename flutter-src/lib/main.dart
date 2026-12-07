@@ -681,6 +681,8 @@ class AdminPage extends StatelessWidget {
       OutlinedButton.icon(onPressed: onVpnSettings, icon: const Icon(Icons.shield), label: const Text('НАСТРОЙКИ VPN ANDROID')),
       const SizedBox(height: 12),
       const Text('Пароль администратора хранится в защищённом хранилище Android. Биометрия не используется.', style: TextStyle(color: muted)),
+      const SizedBox(height: 8),
+      const Text('Только служебные запросы самого Arena Route VPN могут идти напрямую для поиска новых узлов. Трафик остальных приложений направляется через выбранный туннель.', style: TextStyle(color: muted, fontSize: 12)),
       const SizedBox(height: 18),
       OutlinedButton.icon(
         icon: const Icon(Icons.description_outlined),
