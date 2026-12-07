@@ -38,6 +38,8 @@ class CaptureService : Service() {
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
     private var lastSaved = 0L
+    private var lastAnalyzed = 0L
+    private var analyzer: GameEventAnalyzer? = null
     private var captureDir: File? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -57,6 +59,7 @@ class CaptureService : Service() {
             val height = metrics.heightPixels
             val density = metrics.densityDpi
             captureDir = File(getExternalFilesDir(null), "captures").apply { mkdirs() }
+            analyzer = GameEventAnalyzer(File(getExternalFilesDir(null), "events"))
             thread = HandlerThread("ArenaScreenCapture").also { it.start() }
             handler = Handler(thread!!.looper)
             reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
@@ -64,8 +67,7 @@ class CaptureService : Service() {
                 val image = try { source.acquireLatestImage() } catch (_: Exception) { null } ?: return@setOnImageAvailableListener
                 image.use {
                     val now = SystemClock.elapsedRealtime()
-                    if (now - lastSaved < 1900L) return@use
-                    lastSaved = now
+                    if (now - lastAnalyzed >= 900L) { lastAnalyzed = now } else if (now - lastSaved < 1900L) return@use
                     try {
                         val plane = it.planes[0]
                         val buffer = plane.buffer
@@ -76,8 +78,12 @@ class CaptureService : Service() {
                         padded.copyPixelsFromBuffer(buffer)
                         val bitmap = Bitmap.createBitmap(padded, 0, 0, width, height)
                         padded.recycle()
-                        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-                        File(captureDir, "screen_$stamp.jpg").outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 65, out) }
+                        if (now - lastSaved >= 1900L) {
+                            lastSaved = now
+                            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
+                            File(captureDir, "screen_$stamp.jpg").outputStream().use { out -> bitmap.compress(Bitmap.CompressFormat.JPEG, 65, out) }
+                        }
+                        if (now - lastAnalyzed < 1100L) analyzer?.analyze(bitmap)
                         bitmap.recycle()
                     } catch (_: Exception) { }
                 }
@@ -113,6 +119,8 @@ class CaptureService : Service() {
         reader = null
         try { projection?.stop() } catch (_: Exception) {}
         projection = null
+        try { analyzer?.close() } catch (_: Exception) {}
+        analyzer = null
         thread?.quitSafely(); thread = null; handler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
