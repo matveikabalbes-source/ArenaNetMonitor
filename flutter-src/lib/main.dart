@@ -48,11 +48,13 @@ class ArenaRouteApp extends StatelessWidget {
 }
 
 class RouteResult {
-  RouteResult(this.name, this.ping, this.success, this.message);
+  RouteResult(this.name, this.ping, this.success, this.message, {this.jitterMs = 0, this.lossPercent = 100});
   final String name;
   final int ping;
   final bool success;
   final String message;
+  final int jitterMs;
+  final double lossPercent;
 }
 
 class HomeShell extends StatefulWidget {
@@ -280,6 +282,36 @@ class _HomeShellState extends State<HomeShell> {
       }
     }
     if (successful.isEmpty) throw Exception('Ни один из проверенных WARP-маршрутов не ответил');
+
+    // Re-test the 20 fastest candidates five times. This is probe failure rate,
+    // not a claim about Arena Breakout's actual UDP packet loss.
+    final finalists = successful.take(20).toList();
+    final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
+    for (var round = 0; round < 5; round++) {
+      await for (final result in SingBox.instance.pingServers(
+        finalists, concurrency: 2, timeout: const Duration(seconds: 6),
+      )) {
+        if (result.success) samples[result.serverId]?.add(result.ping);
+      }
+    }
+    for (final profile in finalists) {
+      final values = samples[profile.id] ?? <int>[];
+      final average = values.isEmpty ? 999999 : (values.reduce((a, b) => a + b) / values.length).round();
+      final jitter = _averageJitter(values);
+      final loss = (5 - values.length).clamp(0, 5) * 20.0;
+      final oldIndex = _results.indexWhere((r) => r.name == profile.name);
+      if (oldIndex >= 0) {
+        _results[oldIndex] = RouteResult(profile.name, average, values.length >= 3,
+          values.length >= 3 ? '' : 'Пробные запросы нестабильны',
+          jitterMs: jitter, lossPercent: loss);
+      }
+    }
+    _results.sort((a, b) {
+      if (a.success != b.success) return a.success ? -1 : 1;
+      if (a.lossPercent != b.lossPercent) return a.lossPercent.compareTo(b.lossPercent);
+      if (a.ping != b.ping) return a.ping.compareTo(b.ping);
+      return a.jitterMs.compareTo(b.jitterMs);
+    });
     final best = _results.first;
     final bestProfile = successful.firstWhere((p) => p.name == best.name, orElse: () => successful.first);
     await SingBox.instance.setActiveServerConfig(bestProfile.id);
@@ -289,7 +321,7 @@ class _HomeShellState extends State<HomeShell> {
     if (mounted) setState(() => _message = 'Подключён лучший проверенный маршрут: ${best.name} • ${best.ping} ms');
   }
 
-  String _cidr(String value, int bits) {
+  int _averageJitter(List<int> values) {\n    if (values.length < 2) return 999999;\n    var total = 0;\n    for (var i = 1; i < values.length; i++) { total += (values[i] - values[i - 1]).abs(); }\n    return (total / (values.length - 1)).round();\n  }\n\n  String _cidr(String value, int bits) {
     if (value.isEmpty) return '';
     return value.contains('/') ? value : '$value/$bits';
   }
@@ -507,7 +539,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget _routeTile(RouteResult r) => Card(child: ListTile(
     leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
     title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-    subtitle: Text(r.success ? 'Проверочный RTT: ${r.ping} мс' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
+    subtitle: Text(r.success ? 'RTT ${r.ping} мс • jitter ${r.jitterMs} мс • сбои проб ${r.lossPercent.toStringAsFixed(0)}%' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
     trailing: Text(r.success ? '${r.ping} ms' : '—', style: const TextStyle(fontWeight: FontWeight.bold)),
   ));
 
