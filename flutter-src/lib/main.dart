@@ -341,7 +341,7 @@ class _HomeShellState extends State<HomeShell> {
         if (a.success != b.success) return a.success ? -1 : 1;
         return a.ping.compareTo(b.ping);
       });
-      setState(() => _message = 'Проверка завершена: ${_results.where((r) => r.success).length} рабочих из ${_scanTotal}');
+      setState(() => _message = 'Проверка завершена: ${_results.where((r) => r.success).length} рабочих из $_scanTotal');
     } catch (e) {
       setState(() => _message = 'Ошибка проверки: $e');
     } finally {
@@ -365,7 +365,7 @@ class _HomeShellState extends State<HomeShell> {
     if (!mounted) return;
     final controller = TextEditingController();
     final firstTime = saved == null;
-    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+    final ok = await showDialog<bool>(context: navigator.context, builder: (context) => AlertDialog(
       backgroundColor: panel,
       title: Text(firstTime ? 'Создать пароль администратора' : 'Вход администратора'),
       content: TextField(controller: controller, obscureText: true, autofocus: true,
