@@ -18,6 +18,18 @@ const muted = Color(0xFFADB4BE);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Disable sing-box's persistent bbolt cache. On affected Android devices
+  // its cache-file initialization can block core startup with
+  // "initialize cache-file: timeout". This app does not require persistent
+  // FakeIP / Clash / selected-outbound state to operate.
+  // Set config options BEFORE initialize/connect so every generated config
+  // uses the same safe settings.
+  SingBox.instance.configOptions = const SingBoxConfigOptions(
+    cacheFile: false,
+    urlTestInterval: Duration(minutes: 3),
+  );
+
   await SingBox.instance.initialize(const SingBoxOptions(
     android: SingBoxAndroidOptions(
       notificationTitle: 'Arena Route VPN',
@@ -25,7 +37,6 @@ Future<void> main() async {
       notificationIcon: 'ic_vpn',
     ),
   ));
-  SingBox.instance.configOptions = const SingBoxConfigOptions(urlTestInterval: Duration(minutes: 5));
   runApp(const ArenaRouteApp());
 }
 
