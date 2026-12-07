@@ -87,6 +87,7 @@ class _HomeShellState extends State<HomeShell> {
   List<SingBoxConnection> _gameConnections = [];
   bool _notifiedRoute = false;
   bool _manualStop = false;
+  bool _blockModeActive = false;
   List<RouteResult> _results = [];
   int _scanProgress = 0;
   int _scanTotal = 0;
@@ -257,17 +258,44 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _startSearch({bool force = false}) async {
     if (_searching && !force) return;
+    if (_connected && _groups.isNotEmpty) {
+      await _refreshGroups();
+      return;
+    }
     _manualStop = false;
     setState(() { _searching = true; _message = 'Ищем бесплатные WARP-маршруты Cloudflare…'; });
     try {
+      if (!_connected) await _startBlockMode();
       await _registerWarpAndScan();
     } catch (e) {
+      if (!_connected) { try { await _startBlockMode(); } catch (_) {} }
       if (mounted) setState(() => _message = 'Поиск продолжается. Последняя ошибка: $e');
     } finally {
       if (mounted && _connected && _groups.any((g) => g.items.any((item) => item.urlTestDelay != null && item.urlTestDelay! > 0))) {
         setState(() => _searching = false);
       }
     }
+  }
+
+  Future<void> _startBlockMode() async {
+    if (_connected || _blockModeActive) return;
+    final config = jsonEncode({
+      'log': {'level': 'warn'},
+      'inbounds': [{
+        'type': 'tun',
+        'tag': 'tun-in',
+        'interface_name': 'tun0',
+        'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+        'mtu': 1280,
+        'auto_route': true,
+        'strict_route': true,
+        'stack': 'system',
+      }],
+      'outbounds': [{'type': 'block', 'tag': 'block'}],
+      'route': {'auto_detect_interface': true, 'final': 'block'},
+    });
+    await SingBox.instance.connect(config, applyRules: false);
+    _blockModeActive = true;
   }
 
   Future<void> _registerWarpAndScan() async {
@@ -372,7 +400,10 @@ class _HomeShellState extends State<HomeShell> {
         }
       }
     }
-    if (successful.isEmpty) throw Exception('Ни один из проверенных WARP-маршрутов не ответил');
+    if (successful.isEmpty) {
+      if (mounted) setState(() { _searching = true; _message = 'Пока нет ответивших узлов. VPN остаётся в защитном режиме, продолжаем поиск.'; });
+      return;
+    }
 
     // Re-test the 20 fastest candidates five times. This is probe failure rate,
     // not a claim about Arena Breakout's actual UDP packet loss.
@@ -408,7 +439,6 @@ class _HomeShellState extends State<HomeShell> {
       if (a.ping != b.ping) return a.ping.compareTo(b.ping);
       return a.jitterMs.compareTo(b.jitterMs);
     });
-    await SingBox.instance.connectToServers(successful);
     _profiles = await SingBox.instance.getServerConfigs();
     if (mounted) setState(() => _message = 'Проверенные маршруты добавлены в автоматический выбор');
   }
