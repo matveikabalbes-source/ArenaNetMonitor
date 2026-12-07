@@ -388,14 +388,15 @@ class _HomeShellState extends State<HomeShell> {
     final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
     _profiles = await SingBox.instance.getServerConfigs();
     _lastCandidateCount = _candidateCount;
-    if (imported.isEmpty) throw Exception('Движок не принял конфигурации WARP');
+    final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-')).toList();
+    if (warpProfiles.isEmpty) throw Exception('В библиотеке нет распознанных WARP-профилей');
     await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
     _blockModeActive = false;
-    if (mounted) { setState(() { _message = 'Проверяем ${imported.length} туннелей через активную URL-test группу…'; _scanProgress = 0; _results = []; }); }
-    final byId = {for (final p in imported) p.id: p};
+    if (mounted) { setState(() { _message = 'Проверяем ${warpProfiles.length} туннелей через активную URL-test группу…'; _scanProgress = 0; _results = []; }); }
+    final byId = {for (final p in warpProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
-    for (var start = 0; start < imported.length; start += 64) {
-      final batch = imported.skip(start).take(64).toList();
+    for (var start = 0; start < warpProfiles.length; start += 64) {
+      final batch = warpProfiles.skip(start).take(64).toList();
       await for (final result in SingBox.instance.pingServers(batch, concurrency: 4, timeout: const Duration(seconds: 6))) {
         final profile = byId[result.serverId];
         if (profile != null) {
