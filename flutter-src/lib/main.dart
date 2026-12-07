@@ -24,7 +24,7 @@ Future<void> main() async {
       notificationIcon: 'ic_vpn',
     ),
   ));
-  SingBox.instance.configOptions = const SingBoxConfigOptions(urlTestInterval: Duration(hours: 24));
+  SingBox.instance.configOptions = const SingBoxConfigOptions(urlTestInterval: Duration(minutes: 5));
   runApp(const ArenaRouteApp());
 }
 
