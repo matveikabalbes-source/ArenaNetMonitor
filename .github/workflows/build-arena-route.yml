@@ -58,7 +58,7 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Build debug APK
         working-directory: /tmp/arena_route
-        run: flutter build apk --debug --target-platform android-arm,android-arm64
+        run: flutter build apk --debug --target-platform android-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: Arena-Route-debug
