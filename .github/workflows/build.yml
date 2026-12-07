@@ -21,6 +21,11 @@ jobs:
       - name: Unpack project archive
         run: unzip -o ArenaNetMonitor_v2_fresh.zip -d project
 
+      - name: Install updated app sources
+        run: |
+          cp app-src/MainActivity.kt project/app/src/main/java/com/example/arenanetmonitor/MainActivity.kt
+          cp app-src/MonitorService.kt project/app/src/main/java/com/example/arenanetmonitor/MonitorService.kt
+
       - name: Declare usage access permission
         run: |
           python3 - <<'PY'
@@ -32,9 +37,11 @@ jobs:
               anchor = '    <uses-permission android:name="android.permission.INTERNET" />'
               if anchor not in s:
                   raise SystemExit("Не найдено место для добавления разрешения")
-              s = s.replace(anchor, anchor + "\\n" + permission, 1)
+              s = s.replace(anchor, anchor + "\n" + permission, 1)
+          if "<queries>" not in s:
+              s = s.replace("<application", '    <queries>\\n        <package android:name="com.proximabeta.mf.uamo" />\\n    </queries>\\n    <application', 1)
           p.write_text(s)
-          print("PACKAGE_USAGE_STATS объявлено в manifest")
+          print("PACKAGE_USAGE_STATS и видимость Arena Breakout настроены")
           PY
 
       - name: Fix Kotlin variable types
