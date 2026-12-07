@@ -521,8 +521,12 @@ class _HomeShellState extends State<HomeShell> {
       'reserved': reserved.join(','),
       'keepalive': '25',
     };
-    return Uri(scheme: 'wireguard', userInfo: priv, host: host, port: port,
-      queryParameters: params, fragment: name).toString();
+    // Base64 '+' must never be interpreted as a space by URI form decoders.
+    // Encode key material explicitly before assembling the WireGuard URI.
+    final query = params.entries.map((entry) =>
+      '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(entry.value)}'
+    ).join('&');
+    return 'wireguard://${Uri.encodeComponent(priv)}@${host}:${port}?${query}#${Uri.encodeComponent(name)}';
   }
 
   List<String> _candidateEndpoints() {
