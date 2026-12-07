@@ -523,16 +523,7 @@ class _HomeShellState extends State<HomeShell> {
           setState(() => _message = 'WARP недоступен, а других источников пока нет. Добавь подписку узлов. Ошибка: $e');
         }
       }
-    }
-    if (connectAfterSearch && !_manualStop) {
-      if (_bestProfiles.isNotEmpty) {
-        _recordEvent('AUTO_CONNECT_AFTER_SEARCH candidates=${_bestProfiles.length}');
-        await _connectBest();
-      } else if (mounted) {
-        setState(() => _message = 'Проверка завершена: рабочих узлов нет. VPN не подключён.');
-      }
-    }
-    finally {
+    } finally {
       // A scan operation may finish after the first disconnect request. Stop once
       // more here so a late connectToServers completion cannot leave the VPN alive.
       if (_manualStop) {
@@ -544,6 +535,14 @@ class _HomeShellState extends State<HomeShell> {
         }
       }
       if (mounted) setState(() => _searching = false);
+    }
+    if (connectAfterSearch && !_manualStop) {
+      if (_bestProfiles.isNotEmpty) {
+        _recordEvent('AUTO_CONNECT_AFTER_SEARCH candidates=${_bestProfiles.length}');
+        await _connectBest();
+      } else if (mounted) {
+        setState(() => _message = 'Проверка завершена: рабочих узлов нет. VPN не подключён.');
+      }
     }
   }
 
