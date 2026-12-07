@@ -88,6 +88,7 @@ class _HomeShellState extends State<HomeShell> {
   bool _notifiedRoute = false;
   bool _manualStop = false;
   bool _blockModeActive = false;
+  DateTime? _lastGroupTestAt;
   List<RouteResult> _results = [];
   int _scanProgress = 0;
   int _scanTotal = 0;
@@ -238,15 +239,18 @@ class _HomeShellState extends State<HomeShell> {
       final result = await SingBox.instance.pingCurrentServer(timeout: const Duration(seconds: 12));
       if (!result.success) {
         if (mounted) setState(() { _searching = true; _message = 'Игровой маршрут ухудшился — ищем замену…'; });
-        await _refreshGroups();
+        await _refreshGroups(force: true);
       }
     } catch (_) {
       if (mounted) setState(() { _searching = true; _message = 'Игровой маршрут потерян — ищем замену…'; });
-      await _refreshGroups();
+      await _refreshGroups(force: true);
     }
   }
 
-  Future<void> _refreshGroups() async {
+  Future<void> _refreshGroups({bool force = false}) async {
+    final now = DateTime.now();
+    if (!force && _lastGroupTestAt != null && now.difference(_lastGroupTestAt!) < const Duration(minutes: 30)) return;
+    _lastGroupTestAt = now;
     final groups = _groups.where((g) => g.items.isNotEmpty).toList();
     if (groups.isEmpty) {
       await _startSearch(force: true);
