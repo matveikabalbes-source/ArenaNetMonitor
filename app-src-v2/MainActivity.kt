@@ -11,6 +11,11 @@ import android.provider.Settings
 import android.view.Gravity
 import android.widget.Button
 import android.widget.LinearLayout
+import android.widget.ImageView
+import android.os.Handler
+import android.os.Looper
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -18,6 +23,10 @@ import java.io.File
 
 class MainActivity : Activity() {
     private val captureRequest = 701
+    private val gamePackage = "com.proximabeta.mf.uamo"
+    private lateinit var gameStatus: TextView
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val gameCheck = object : Runnable { override fun run() { updateGameIndicator(); uiHandler.postDelayed(this, 2000) } }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private lateinit var status: TextView
     private lateinit var monitorPage: ScrollView
@@ -42,6 +51,25 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
         })
+        val gameRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        val gameIcon = ImageView(this).apply {
+            try { setImageDrawable(packageManager.getApplicationIcon(gamePackage)) }
+            catch (_: Exception) { setImageResource(android.R.drawable.sym_def_app_icon) }
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        }
+        gameRow.addView(gameIcon)
+        gameStatus = TextView(this).apply {
+            text = "Arena Breakout: проверяю доступность…"
+            textSize = 15f
+            setPadding(dp(12), 0, 0, 0)
+        }
+        gameRow.addView(gameStatus)
+        root.addView(gameRow)
+
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         status = TextView(this).apply {
@@ -125,6 +153,49 @@ class MainActivity : Activity() {
         root.addView(reportPage, LinearLayout.LayoutParams(-1, 0, 1f))
         reportPage.visibility = android.view.View.GONE
         setContentView(root)
+        updateGameIndicator()
+        uiHandler.post(gameCheck)
+    }
+
+
+    private fun updateGameIndicator() {
+        if (!hasUsageAccess()) {
+            gameStatus.text = "Arena Breakout: доступ не выдан"
+            return
+        }
+        try {
+            val manager = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+            val end = System.currentTimeMillis()
+            val events = manager.queryEvents(end - 10 * 60 * 1000L, end)
+            val event = UsageEvents.Event()
+            var last: Int? = null
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                if (event.packageName == gamePackage) {
+                    when (event.eventType) {
+                        UsageEvents.Event.MOVE_TO_FOREGROUND -> last = UsageEvents.Event.MOVE_TO_FOREGROUND
+                        UsageEvents.Event.MOVE_TO_BACKGROUND -> last = UsageEvents.Event.MOVE_TO_BACKGROUND
+                    }
+                }
+            }
+            gameStatus.text = when (last) {
+                UsageEvents.Event.MOVE_TO_FOREGROUND -> "Arena Breakout: ИГРА ОТКРЫТА ✓"
+                UsageEvents.Event.MOVE_TO_BACKGROUND -> "Arena Breakout: сейчас не на экране"
+                else -> if (isGameInstalled()) "Arena Breakout установлена; ожидаю запуск" else "Arena Breakout не найдена на устройстве"
+            }
+        } catch (_: Exception) {
+            gameStatus.text = "Не удалось проверить состояние Arena Breakout"
+        }
+    }
+
+    private fun isGameInstalled(): Boolean = try {
+        packageManager.getApplicationInfo(gamePackage, 0)
+        true
+    } catch (_: Exception) { false }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(gameCheck)
+        super.onDestroy()
     }
 
     private fun refreshReport() {
