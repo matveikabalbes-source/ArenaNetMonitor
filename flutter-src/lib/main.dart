@@ -140,7 +140,7 @@ class _HomeShellState extends State<HomeShell> {
   List<RouteResult> _results = [];
   int _scanProgress = 0;
   int _scanTotal = 0;
-  int _candidateCount = 300;
+  int _candidateCount = 24;
   final DateTime _sessionStartedAt = DateTime.now();
   final List<String> _sessionEvents = <String>[];
   final Map<String, int> _endpointHistory = <String, int>{};
@@ -676,15 +676,22 @@ class _HomeShellState extends State<HomeShell> {
     // imported provider/profile so the optimizer compares different protocols
     // and operators in the same safe, no-TUN probe pass.
     final scanById = <String, SingBoxServerConfig>{};
-    for (final profile in _profiles) { scanById[profile.id] = profile; }
-    for (final profile in warpProfiles) { scanById[profile.id] = profile; }
+    // Previously discovered WARP endpoints must not be re-probed as part of
+    // every run. Keep imported non-WARP provider profiles, then add only the
+    // small, explicitly selected WARP candidate batch for this run.
+    for (final profile in _profiles.where((p) => !p.name.startsWith('WARP-'))) {
+      scanById[profile.id] = profile;
+    }
+    for (final profile in warpProfiles) {
+      scanById[profile.id] = profile;
+    }
     final scanProfiles = scanById.values.toList();
     if (scanProfiles.isEmpty) throw Exception('Нет профилей для проверки');
     if (mounted) setState(() {
       _scanTotal = scanProfiles.length;
       _message = 'Проверяем ${scanProfiles.length} узлов из всех добавленных источников без включения системного VPN…';
     });
-    _recordEvent('SEARCH_STARTED total=${scanProfiles.length} warp_candidates=${warpProfiles.length} imported_profiles=${_profiles.length} concurrency=2 batch=16 tunnel=OFF');
+    _recordEvent('SEARCH_STARTED total=${scanProfiles.length} warp_candidates=${warpProfiles.length} imported_profiles=${_profiles.length} concurrency=4 batch=16 tunnel=OFF');
     final byId = {for (final p in scanProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
     var persistedSinceLast = 0;
@@ -692,7 +699,7 @@ class _HomeShellState extends State<HomeShell> {
       if (_manualStop) { await SingBox.instance.disconnect(); return; }
       final batch = scanProfiles.skip(start).take(16).toList();
       await for (final result in SingBox.instance.pingServers(
-        batch, concurrency: 2, timeout: const Duration(seconds: 5),
+        batch, concurrency: 4, timeout: const Duration(seconds: 5),
       )) {
         if (_manualStop) break;
         final profile = byId[result.serverId];
