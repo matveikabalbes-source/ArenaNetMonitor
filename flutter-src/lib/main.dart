@@ -1306,8 +1306,9 @@ class _HomeShellState extends State<HomeShell> {
     const SizedBox(height: 12),
     SegmentedButton<int>(
       segments: const [
-        ButtonSegment(value: 300, label: Text('300 маршрутов')),
-        ButtonSegment(value: 975, label: Text('975 маршрутов')),
+        ButtonSegment(value: 8, label: Text('8 кандидатов')),
+        ButtonSegment(value: 16, label: Text('16 кандидатов')),
+        ButtonSegment(value: 24, label: Text('24 кандидата')),
       ],
       selected: {_candidateCount},
       onSelectionChanged: (values) => setState(() => _candidateCount = values.first),
