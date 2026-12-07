@@ -367,6 +367,23 @@ class _HomeShellState extends State<HomeShell> {
         'createdAt': DateTime.now().toUtc().toIso8601String(),
       }));
     }
+    // Cloudflare responses and secure-storage values may contain folded whitespace or
+    // URL-safe Base64. Canonicalize before passing keys into the WireGuard URI parser.
+    String cleanBase64(String value) => value
+        .replaceAll(RegExp(r'\\s+'), '')
+        .replaceAll('-', '+')
+        .replaceAll('_', '/');
+    privateKey = cleanBase64(privateKey);
+    peerKey = cleanBase64(peerKey);
+    clientId = cleanBase64(clientId);
+    try {
+      if (base64Decode(base64.normalize(privateKey)).length != 32 ||
+          base64Decode(base64.normalize(peerKey)).length != 32) {
+        throw const FormatException('WireGuard key must decode to 32 bytes');
+      }
+    } on FormatException {
+      throw Exception('Некорректный ключ WARP в сохранённой конфигурации. Пересоздайте WARP-профиль.');
+    }
     final reserved = base64Decode(base64.normalize(clientId));
     if (reserved.length != 3) throw Exception('Некорректный WARP client_id');
     final split = endpoint.lastIndexOf(':');
