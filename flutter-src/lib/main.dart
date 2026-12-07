@@ -179,43 +179,71 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _registerWarpAndScan() async {
-    final algorithm = X25519();
-    final keyPair = await algorithm.newKeyPair();
-    final privateKey = base64Encode(await keyPair.extractPrivateKeyBytes());
-    final publicKey = base64Encode((await keyPair.extractPublicKey()).bytes);
-    final requestBody = jsonEncode({
-      'key': publicKey, 'install_id': '', 'fcm_token': '',
-      'tos': DateTime.now().toUtc().toIso8601String(),
-      'model': 'Android', 'type': 'Android', 'locale': 'en_US',
-    });
-    http.Response? response;
-    for (final host in ['https://api.devices.cloudflare.com', 'https://api.cloudflareclient.com']) {
-      try {
-        final r = await http.post(Uri.parse('$host/v0a2158/reg'),
-          headers: const {
-            'Content-Type': 'application/json',
-            'User-Agent': 'okhttp/3.12.1',
-            'CF-Client-Version': 'a-7.21-0721',
-          },
-          body: requestBody).timeout(const Duration(seconds: 8));
-        if (r.statusCode == 200) { response = r; break; }
-      } catch (_) {}
+    String privateKey;
+    String clientId;
+    String endpoint;
+    String v4;
+    String v6;
+    String peerKey;
+    final cached = await _secure.read(key: 'warp_account');
+    if (cached != null) {
+      final account = jsonDecode(cached) as Map<String, dynamic>;
+      privateKey = account['privateKey'] as String;
+      clientId = account['clientId'] as String;
+      endpoint = account['endpoint'] as String;
+      v4 = account['v4'] as String;
+      v6 = account['v6'] as String;
+      peerKey = account['peerKey'] as String;
+    } else {
+      final algorithm = X25519();
+      final keyPair = await algorithm.newKeyPair();
+      privateKey = base64Encode(await keyPair.extractPrivateKeyBytes());
+      final publicKey = base64Encode((await keyPair.extractPublicKey()).bytes);
+      final requestBody = jsonEncode({
+        'key': publicKey, 'install_id': '', 'fcm_token': '',
+        'tos': DateTime.now().toUtc().toIso8601String(),
+        'model': 'PC', 'type': 'Android', 'locale': 'en_US',
+      });
+      http.Response? response;
+      for (final apiHost in ['https://api.devices.cloudflare.com', 'https://api.cloudflareclient.com']) {
+        try {
+          final r = await http.post(Uri.parse('$apiHost/v0a2158/reg'),
+            headers: const {
+              'Content-Type': 'application/json',
+              'User-Agent': 'okhttp/3.12.1',
+              'CF-Client-Version': 'a-7.21-0721',
+            },
+            body: requestBody).timeout(const Duration(seconds: 8));
+          if (r.statusCode == 200) { response = r; break; }
+        } catch (_) {}
+      }
+      if (response == null) throw Exception('Cloudflare WARP API недоступен');
+      final responseJson = jsonDecode(response.body) as Map<String, dynamic>;
+      final config = responseJson['config'] as Map<String, dynamic>;
+      final peer = (config['peers'] as List).first as Map<String, dynamic>;
+      final iface = config['interface'] as Map<String, dynamic>;
+      final addresses = iface['addresses'] as Map<String, dynamic>;
+      clientId = config['client_id'] as String;
+      endpoint = (peer['endpoint'] as Map<String, dynamic>)['host'] as String;
+      v4 = _cidr(addresses['v4'] as String, 32);
+      v6 = _cidr(addresses['v6'] as String? ?? '', 128);
+      peerKey = peer['public_key'] as String;
+      final reservedCheck = base64Decode(base64.normalize(clientId));
+      if (reservedCheck.length != 3) throw Exception('Некорректный WARP client_id');
+      await _secure.write(key: 'warp_account', value: jsonEncode({
+        'privateKey': privateKey,
+        'clientId': clientId,
+        'endpoint': endpoint,
+        'v4': v4,
+        'v6': v6,
+        'peerKey': peerKey,
+        'createdAt': DateTime.now().toUtc().toIso8601String(),
+      }));
     }
-    if (response == null) throw Exception('Cloudflare WARP API недоступен');
-    final json = jsonDecode(response.body) as Map<String, dynamic>;
-    final config = json['config'] as Map<String, dynamic>;
-    final peer = (config['peers'] as List).first as Map<String, dynamic>;
-    final iface = config['interface'] as Map<String, dynamic>;
-    final addresses = iface['addresses'] as Map<String, dynamic>;
-    final clientId = config['client_id'] as String;
     final reserved = base64Decode(base64.normalize(clientId));
-    final endpoint = (peer['endpoint'] as Map<String, dynamic>)['host'] as String;
     final split = endpoint.lastIndexOf(':');
     final host = split > 0 ? endpoint.substring(0, split) : endpoint;
     final port = split > 0 ? int.tryParse(endpoint.substring(split + 1)) ?? 2408 : 2408;
-    final v4 = _cidr(addresses['v4'] as String, 32);
-    final v6 = _cidr(addresses['v6'] as String? ?? '', 128);
-    final peerKey = peer['public_key'] as String;
 
     final links = <String>[];
     links.add(_warpLink(privateKey, host, port, peerKey, v4, v6, reserved, 'WARP-default'));
