@@ -111,8 +111,10 @@ class _HomeShellState extends State<HomeShell> {
       if (mounted) setState(() => _gameConnections = game);
     });
     _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
-      if (!mounted || _busy || _manualStop) return;
-      if (_connected) { _checkActiveRoute(); } else { _startSearch(force: true); }
+      // Background checks are allowed only while the user has an active VPN session.
+      // Never start a tunnel or a route scan after the user has disconnected.
+      if (!mounted || _busy || _manualStop || !_connected) return;
+      _checkActiveRoute();
     });
     _load();
   }
@@ -227,7 +229,9 @@ class _HomeShellState extends State<HomeShell> {
     try {
       _profiles = await SingBox.instance.getServerConfigs();
       if (_profiles.isEmpty) {
-        await _startSearch();
+        // Let the search run independently so the main power button remains usable
+        // and can cancel discovery immediately.
+        unawaited(_startSearch());
       } else {
         await SingBox.instance.connectToServers(_profiles);
         if (mounted) setState(() => _message = 'VPN подключён');
@@ -282,15 +286,14 @@ class _HomeShellState extends State<HomeShell> {
     _manualStop = false;
     setState(() { _searching = true; _message = 'Ищем бесплатные WARP-маршруты Cloudflare…'; });
     try {
-      if (!_connected) await _startBlockMode();
+      // Discovery runs without a fail-closed TUN. The user's internet must remain
+      // available while candidates are being found and tested.
+      _blockModeActive = false;
       await _registerWarpAndScan();
     } catch (e) {
-      if (!_manualStop && !_connected) { try { await _startBlockMode(); } catch (_) {} }
       if (mounted && !_manualStop) setState(() => _message = 'Поиск остановлен с ошибкой: $e');
     } finally {
-      if (mounted && _connected && _groups.any((g) => g.items.any((item) => item.urlTestDelay != null && item.urlTestDelay! > 0))) {
-        setState(() => _searching = false);
-      }
+      if (mounted) setState(() => _searching = false);
     }
   }
 
