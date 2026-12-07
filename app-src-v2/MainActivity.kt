@@ -309,9 +309,15 @@ class MainActivity : Activity() {
         val tcp = rows.mapNotNull { it[8].toLongOrNull()?.takeIf { v -> v >= 0 } }.sorted()
         val failed = rows.count { it[8].toLongOrNull() == -1L }
         val captures = File(getExternalFilesDir(null), "captures").listFiles()?.count { it.extension.equals("jpg", true) } ?: 0
+        val eventFile = File(getExternalFilesDir(null), "events").listFiles()?.filter { it.name.startsWith("game_events_") && it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
+        val eventLines = try { eventFile?.readLines()?.drop(1) ?: emptyList() } catch (_: Exception) { emptyList() }
+        val stateChanges = eventLines.count { it.contains(",STATE_CHANGE,") }
+        val hitClues = eventLines.count { it.contains("POSSIBLE_HIT_INDICATOR") }
+        val deathClues = eventLines.count { it.contains("DEATH_INDICATOR") }
+        val lastEvents = eventLines.takeLast(8).joinToString("\n") { it.take(180) }
         val median = if (tcp.isEmpty()) "нет данных" else "${tcp[tcp.size / 2]} мс"
         val wifiText = if (wifi.isEmpty()) "не измерен" else "${wifi.minOrNull()}…${wifi.maxOrNull()} dBm"
-        reportText.text = "РАЗБОР ПОСЛЕДНЕЙ ДИАГНОСТИКИ\n\nПериод: ${rows.first()[0]} — ${rows.last()[0]}\nВсего замеров: ${rows.size}\n\nЧТО ПРОИСХОДИЛО\n• Arena Breakout была на экране: $foreground замеров (примерно ${foreground * 5 / 60} мин).\n• Игра не была на экране: $outside замеров.\n• Кадров экрана сохранено: $captures.\n\nСЕТЬ\n• Уровень Wi-Fi: $wifiText. Чем ближе к нулю, тем сильнее сигнал.\n• Медиана контрольного TCP-подключения к игровому адресу: $median. Это НЕ игровой ping.\n• Неудачных контрольных подключений: $failed. Это не означает потерю игровых пакетов.\n\nВАЖНО\nAndroid не даёт приложению достоверно видеть регистрацию попаданий или все игровые пакеты. Захват экрана сохраняет кадры раз в 2 секунды, но пока не распознаёт выстрелы и попадания автоматически. Открытие игры не считается началом матча."
+        reportText.text = "РАЗБОР ПОСЛЕДНЕЙ ДИАГНОСТИКИ\n\nПериод: ${rows.first()[0]} — ${rows.last()[0]}\nВсего сетевых замеров: ${rows.size}\n\nЧТО ПРОИСХОДИЛО\n• Arena Breakout была на экране: $foreground замеров (примерно ${foreground * 5 / 60} мин).\n• Игра не была на экране: $outside замеров.\n• Сохранено кадров: $captures.\n• OCR-событий и смен состояний: ${eventLines.size}; смен состояний: $stateChanges.\n• Возможных видимых маркеров попадания: $hitClues; индикаторов смерти: $deathClues.\n\nПОСЛЕДНИЕ СОБЫТИЯ OCR\n${if (lastEvents.isBlank()) "Нет распознанных событий. Убедись, что включён захват экрана." else lastEvents}\n\nСЕТЬ\n• Уровень Wi-Fi: $wifiText. Чем ближе к нулю, тем сильнее сигнал.\n• Медиана контрольного TCP-подключения к игровому адресу: $median. Это НЕ игровой ping.\n• Неудачных контрольных подключений: $failed. Это не означает потерю игровых пакетов.\n\nОГРАНИЧЕНИЯ\nOCR определяет только текстовые признаки интерфейса: меню, загрузку, вероятный HUD матча, смерть и возможные hit-маркеры. Это оценка, а не подтверждённое состояние матча. Выстрелы, попадания и регистрацию урона на сервере приложение не может надёжно подтвердить без телеметрии игры."
     }
 
     @Suppress("DEPRECATION")
