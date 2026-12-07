@@ -24,6 +24,7 @@ Future<void> main() async {
       notificationIcon: 'ic_vpn',
     ),
   ));
+  SingBox.instance.configOptions = const SingBoxConfigOptions(urlTestInterval: Duration(hours: 24));
   runApp(const ArenaRouteApp());
 }
 
@@ -223,15 +224,34 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _checkActiveRoute() async {
+    if (_searching) {
+      await _refreshGroups();
+      return;
+    }
+    if (_gameConnections.isEmpty) {
+      await _refreshGroups();
+      return;
+    }
     try {
       final result = await SingBox.instance.pingCurrentServer(timeout: const Duration(seconds: 12));
       if (!result.success) {
-        await SingBox.instance.disconnect();
-        await _startSearch(force: true);
+        if (mounted) setState(() { _searching = true; _message = 'Игровой маршрут ухудшился — ищем замену…'; });
+        await _refreshGroups();
       }
     } catch (_) {
-      try { await SingBox.instance.disconnect(); } catch (_) {}
+      if (mounted) setState(() { _searching = true; _message = 'Игровой маршрут потерян — ищем замену…'; });
+      await _refreshGroups();
+    }
+  }
+
+  Future<void> _refreshGroups() async {
+    final groups = _groups.where((g) => g.items.isNotEmpty).toList();
+    if (groups.isEmpty) {
       await _startSearch(force: true);
+      return;
+    }
+    for (final group in groups) {
+      await SingBox.instance.urlTest(group.tag);
     }
   }
 
