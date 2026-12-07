@@ -634,18 +634,25 @@ class _HomeShellState extends State<HomeShell> {
       final profile = profilesByEndpoint[value] ?? existingWarpByEndpoint[value];
       if (profile != null) warpProfiles.add(profile);
     }
-    if (warpProfiles.isEmpty) throw Exception('Не удалось сопоставить адреса с профилями WARP');
+    // WARP is one discovery source, not the whole route library. Include every
+    // imported provider/profile so the optimizer compares different protocols
+    // and operators in the same safe, no-TUN probe pass.
+    final scanById = <String, SingBoxServerConfig>{};
+    for (final profile in _profiles) { scanById[profile.id] = profile; }
+    for (final profile in warpProfiles) { scanById[profile.id] = profile; }
+    final scanProfiles = scanById.values.toList();
+    if (scanProfiles.isEmpty) throw Exception('Нет профилей для проверки');
     if (mounted) setState(() {
-      _scanTotal = warpProfiles.length;
-      _message = 'Проверяем ${warpProfiles.length} адресов без включения системного VPN…';
+      _scanTotal = scanProfiles.length;
+      _message = 'Проверяем ${scanProfiles.length} узлов из всех добавленных источников без включения системного VPN…';
     });
-    _recordEvent('SEARCH_STARTED total=${warpProfiles.length} concurrency=2 batch=16 tunnel=OFF');
-    final byId = {for (final p in warpProfiles) p.id: p};
+    _recordEvent('SEARCH_STARTED total=${scanProfiles.length} warp_candidates=${warpProfiles.length} imported_profiles=${_profiles.length} concurrency=2 batch=16 tunnel=OFF');
+    final byId = {for (final p in scanProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
     var persistedSinceLast = 0;
-    for (var start = 0; start < warpProfiles.length; start += 16) {
+    for (var start = 0; start < scanProfiles.length; start += 16) {
       if (_manualStop) { await SingBox.instance.disconnect(); return; }
-      final batch = warpProfiles.skip(start).take(16).toList();
+      final batch = scanProfiles.skip(start).take(16).toList();
       await for (final result in SingBox.instance.pingServers(
         batch, concurrency: 2, timeout: const Duration(seconds: 5),
       )) {
@@ -690,7 +697,7 @@ class _HomeShellState extends State<HomeShell> {
     }
     if (_manualStop) { await SingBox.instance.disconnect(); return; }
     _lastRunSucceeded = successful.length;
-    _lastRunFailed = warpProfiles.length - successful.length;
+    _lastRunFailed = scanProfiles.length - successful.length;
     await _persistDiagnostics();
     if (successful.isEmpty) {
       _recordEvent('SEARCH_COMPLETED checked=$_scanProgress success=0 failed=$_lastRunFailed');
@@ -756,7 +763,7 @@ class _HomeShellState extends State<HomeShell> {
         finalistIds.contains(r.profileId) && r.success && r.profileId.isNotEmpty)
         .take(16).map((r) => profileById[r.profileId])
         .whereType<SingBoxServerConfig>().toList();
-    _recordEvent('SEARCH_COMPLETED checked=$_scanProgress success=$_lastRunSucceeded failed=$_lastRunFailed finalists=${_bestProfiles.length}');
+    _recordEvent('SEARCH_COMPLETED checked=$_scanProgress success=$_lastRunSucceeded failed=$_lastRunFailed finalists=${_bestProfiles.length} sources=all_imported_profiles_plus_warp');
     await _persistDiagnostics();
     if (mounted) setState(() => _message = 'Проверка завершена. Отобрано ${_bestProfiles.length} стабильных маршрутов.');
   }
@@ -1035,68 +1042,13 @@ class _HomeShellState extends State<HomeShell> {
       _snack('Не удалось удалить профиль: $e');
     }
   }
-  Future<void> _admin() async {
-    final navigator = Navigator.of(context);
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final lockValue = await _secure.read(key: 'admin_lock_until');
-    if (!mounted) return;
-    final lockUntil = int.tryParse(lockValue ?? '0') ?? 0;
-    if (lockUntil > now) {
-      _snack('Панель временно заблокирована после неверных попыток');
-      return;
-    }
-    final saved = await _secure.read(key: 'admin_password');
-    if (!mounted) return;
-    final controller = TextEditingController();
-    final firstTime = saved == null;
-    final ok = await showDialog<bool>(context: navigator.context, builder: (dialogContext) => AlertDialog(
-      backgroundColor: panel,
-      title: Text(firstTime ? 'Создать пароль администратора' : 'Вход администратора'),
-      content: TextField(controller: controller, obscureText: true, autofocus: true,
-        decoration: const InputDecoration(hintText: 'Пароль администратора')),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Отмена')),
-        FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Продолжить')),
-      ],
-    ));
-    final entered = controller.text;
-    controller.dispose();
-    if (ok != true || !mounted) return;
-    if (firstTime && entered.length < 10) {
-      _snack('Создай пароль минимум из 10 символов');
-      return;
-    }
-    if (firstTime) {
-      await _secure.write(key: 'admin_password', value: entered);
-    } else if (entered != saved) {
-      final attempts = (int.tryParse(await _secure.read(key: 'admin_attempts') ?? '0') ?? 0) + 1;
-      if (attempts >= 5) {
-        await _secure.write(key: 'admin_lock_until', value: (DateTime.now().millisecondsSinceEpoch + const Duration(minutes: 15).inMilliseconds).toString());
-        await _secure.delete(key: 'admin_attempts');
-        _snack('Пять неверных попыток. Доступ закрыт на 15 минут');
-      } else {
-        await _secure.write(key: 'admin_attempts', value: attempts.toString());
-        _snack('Неверный пароль');
-      }
-      return;
-    }
-    await _secure.delete(key: 'admin_attempts');
-    await _secure.delete(key: 'admin_lock_until');
-    if (!mounted) return;
-    navigator.push(MaterialPageRoute(builder: (_) => AdminPage(
-      onAddSubscription: _addSubscription,
-      onVpnSettings: () => SingBox.instance.openVpnSettings(),
-      controller: _subscriptionController,
-    )));
-  }
 
   void _snack(String message) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ARENA ROUTE', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4)),
-        actions: [IconButton(onPressed: _admin, icon: const Icon(Icons.admin_panel_settings_outlined))]),
+      appBar: AppBar(title: const Text('ARENA ROUTE', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4))),
       body: !_initialized ? const Center(child: CircularProgressIndicator(color: orange)) :
         IndexedStack(index: _tab, children: [
           _home(), _library(), _searchPage(), _reportPage(),
@@ -1213,9 +1165,15 @@ class _HomeShellState extends State<HomeShell> {
   Widget _searchPage() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('АВТОМАТИЧЕСКИЙ ПОИСК', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 8),
-    const Text('Создаём WARP-профиль и проверяем адреса из расширенного пула Cloudflare, включая свежие DNS-ответы текущего узла.', style: TextStyle(color: muted)),
+    const Text('WARP — только один источник. Поиск также проверяет все профили из добавленных подписок и источников: разные провайдеры, протоколы и адреса.', style: TextStyle(color: muted)),
     const SizedBox(height: 6),
-    const Text('Поиск выбирает ранее не проверенные адреса, затем — самые давно проверенные. 300/975 — число адресов в одном запуске.', style: TextStyle(color: muted, fontSize: 12)),
+    const Text('Адреса WARP берутся из ограниченного пула официальной инфраструктуры и DNS. Остальные узлы поступают из добавленных источников. Случайные открытые порты не считаются VPN-узлами.', style: TextStyle(color: muted, fontSize: 12)),
+    const SizedBox(height: 12),
+    TextField(controller: _subscriptionController, keyboardType: TextInputType.url,
+      decoration: const InputDecoration(labelText: 'Ссылка на подписку узлов', hintText: 'https://…')),
+    const SizedBox(height: 8),
+    OutlinedButton.icon(onPressed: _busy ? null : _addSubscription,
+      icon: const Icon(Icons.add_link), label: const Text('ДОБАВИТЬ ИСТОЧНИК УЗЛОВ')),
     const SizedBox(height: 6),
     const Text('RTT и сбои — контрольные пробы, а не игровой ping и не реальные потери UDP-пакетов Arena Breakout.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 12),
@@ -1229,7 +1187,7 @@ class _HomeShellState extends State<HomeShell> {
     ),
     const SizedBox(height: 16),
     FilledButton.icon(onPressed: _searching || _busy ? null : _startSearch,
-      icon: const Icon(Icons.radar), label: Text(_searching ? 'ПОИСК И ПРОВЕРКА…' : 'НАЙТИ БЕСПЛАТНЫЕ ТУННЕЛИ')),
+      icon: const Icon(Icons.radar), label: Text(_searching ? 'ПОИСК И ПРОВЕРКА…' : 'НАЙТИ И СРАВНИТЬ МАРШРУТЫ')),
     const SizedBox(height: 14),
     if (_scanTotal > 0) LinearProgressIndicator(value: _scanProgress / _scanTotal, color: orange, backgroundColor: panel),
     if (_scanTotal > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Проверено: $_scanProgress / $_scanTotal')),
@@ -1364,60 +1322,6 @@ class _HomeShellState extends State<HomeShell> {
   ]);
   String _formatSpeed(int value) => value >= 1024*1024 ? '${(value/1024/1024).toStringAsFixed(1)} MB/s' : value >= 1024 ? '${(value/1024).toStringAsFixed(1)} KB/s' : '$value B/s';
   String _formatDuration(Duration d) => '${d.inHours.toString().padLeft(2, '0')}:${(d.inMinutes % 60).toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
-}
-
-class AdminPage extends StatelessWidget {
-  const AdminPage({super.key, required this.onAddSubscription, required this.onVpnSettings, required this.controller});
-  final Future<void> Function() onAddSubscription;
-  final Future<void> Function() onVpnSettings;
-  final TextEditingController controller;
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('ADMIN CONTROL')),
-    body: ListView(padding: const EdgeInsets.all(18), children: [
-      const Text('ЗАЩИЩЁННАЯ ПАНЕЛЬ', style: TextStyle(color: orange, fontWeight: FontWeight.bold)),
-      const SizedBox(height: 14),
-      const Text('Добавить источник серверов', style: TextStyle(fontWeight: FontWeight.bold)),
-      const SizedBox(height: 8),
-      TextField(controller: controller, keyboardType: TextInputType.url, decoration: const InputDecoration(hintText: 'https://… subscription URL')),
-      const SizedBox(height: 8),
-      FilledButton(onPressed: onAddSubscription, child: const Text('ДОБАВИТЬ ИСТОЧНИК')),
-      const SizedBox(height: 18),
-      OutlinedButton.icon(onPressed: onVpnSettings, icon: const Icon(Icons.shield), label: const Text('НАСТРОЙКИ VPN ANDROID')),
-      const SizedBox(height: 12),
-      const Text('Пароль администратора хранится в защищённом хранилище Android. Биометрия не используется.', style: TextStyle(color: muted)),
-      const SizedBox(height: 8),
-      const Text('Только служебные запросы самого Arena Route VPN могут идти напрямую для поиска новых узлов. Трафик остальных приложений направляется через выбранный туннель.', style: TextStyle(color: muted, fontSize: 12)),
-      const SizedBox(height: 18),
-      OutlinedButton.icon(
-        icon: const Icon(Icons.description_outlined),
-        label: const Text('ЛИЦЕНЗИИ И ИСХОДНЫЙ КОД'),
-        onPressed: () async {
-          final license = await rootBundle.loadString('assets/LICENSE');
-          final notices = await rootBundle.loadString('assets/THIRD_PARTY_NOTICES.md');
-          if (!context.mounted) return;
-          showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
-            backgroundColor: panel,
-            title: const Text('Лицензии и сведения'),
-            content: SizedBox(width: 520, height: 420, child: SingleChildScrollView(
-              child: SelectableText('''Arena Route VPN uses GPL-3.0-or-later components.
-
-The software is provided WITHOUT ANY WARRANTY. You may copy and modify it under the GPL terms.
-
-Source: https://github.com/matveikabalbes-source/ArenaNetMonitor/tree/arena-route-vpn
-
-THIRD-PARTY NOTICES
-$notices
-
-FULL GPL-3.0 LICENSE
-$license'''),
-            )),
-            actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Закрыть'))],
-          ));
-        },
-      ),
-    ]),
-  );
 }
 
 T? _firstOrNull<T>(Iterable<T> values) {
