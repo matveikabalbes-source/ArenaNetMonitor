@@ -1,4 +1,5 @@
 name: Build Arena Route
+run-name: Clean rebuild v1
 permissions:
   contents: read
   actions: write
