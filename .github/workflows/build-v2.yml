@@ -33,6 +33,9 @@ jobs:
           s = p.read_text()
           perms = [
             "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.FOREGROUND_SERVICE",
+            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+            "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.ACCESS_WIFI_STATE"
@@ -44,6 +47,12 @@ jobs:
           if "<queries>" not in s:
             s = s.replace("<application", '    <queries>\\n        <package android:name="com.proximabeta.mf.uamo" />\\n    </queries>\\n    <application', 1)
           s = re.sub(r'android:label="[^"]*"', 'android:label="Arena Net Monitor 2"', s, count=1)
+          if 'android:name=".CaptureService"' not in s:
+            s = s.replace("</application>", '        <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />\\n    </application>')
+          if 'android:name=".MonitorService"' in s:
+            s = re.sub(r'(<service[^>]*android:name="[^"]*MonitorService"[^>]*)(/?>)',
+                       lambda m: m.group(1) + ' android:foregroundServiceType="dataSync"' + m.group(2)
+                       if 'foregroundServiceType' not in m.group(1) else m.group(0), s, count=1)
           p.write_text(s)
           print(s)
           PY
