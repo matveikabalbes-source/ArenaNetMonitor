@@ -102,7 +102,10 @@ class MainActivity : Activity() {
             isAllCaps = false
             setTextColor(muted)
             setBackgroundTintList(android.content.res.ColorStateList.valueOf(panel))
-            setOnClickListener {\n                try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }\n                catch (_: Exception) { Toast.makeText(this@MainActivity, "Открой настройки Android → VPN", Toast.LENGTH_LONG).show() }\n            }
+            setOnClickListener {
+                try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }
+                catch (_: Exception) { Toast.makeText(this@MainActivity, "Открой настройки Android → VPN", Toast.LENGTH_LONG).show() }
+            }
         }
         root.addView(admin, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(10) })
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
