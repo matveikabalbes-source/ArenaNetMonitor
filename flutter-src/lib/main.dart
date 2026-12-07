@@ -402,7 +402,20 @@ class _DashboardState extends State<Dashboard> {
       if (mounted) setState(() => _message = 'Маршрут включён. Сравни пинг непосредственно в игре.');
     } catch (e) {
       _event('ROUTE_APPLY_ERROR id=${profile.id} error=$e');
-      if (mounted) setState(() => _message = 'Не удалось подключить маршрут: $e');
+      final fallbackId = _previousProfileId;
+      if (fallbackId != null && fallbackId != profile.id) {
+        try {
+          final fallback = await SingBox.instance.getServerConfig(fallbackId);
+          if (fallback != null) {
+            await SingBox.instance.connectToServer(fallback);
+            _selectedProfileId = fallback.id;
+            _event('CONNECT_FAILURE_ROLLBACK to=$fallbackId');
+          }
+        } catch (rollbackError) {
+          _event('CONNECT_FAILURE_ROLLBACK_ERROR $rollbackError');
+        }
+      }
+      if (mounted) setState(() => _message = 'Не удалось подключить маршрут: $e. Выполнена попытка возврата.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
