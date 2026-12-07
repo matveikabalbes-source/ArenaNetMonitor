@@ -251,9 +251,9 @@ class MainActivity : Activity() {
         val tcp = rows.mapNotNull { it[8].toLongOrNull()?.takeIf { v -> v >= 0 } }.sorted()
         val failed = rows.count { it[8].toLongOrNull() == -1L }
         val captures = File(getExternalFilesDir(null), "captures").listFiles()?.count { it.extension.equals("jpg", true) } ?: 0
-        val median = if (tcp.isEmpty()) "нет данных" else "\${tcp[tcp.size / 2]} мс"
-        val wifiText = if (wifi.isEmpty()) "не измерен" else "\${wifi.minOrNull()}…\${wifi.maxOrNull()} dBm"
-        reportText.text = "РАЗБОР ПОСЛЕДНЕЙ ДИАГНОСТИКИ\n\nПериод: \${rows.first()[0]} — \${rows.last()[0]}\nВсего замеров: \${rows.size}\n\nЧТО ПРОИСХОДИЛО\n• Arena Breakout была на экране: $foreground замеров (примерно \${foreground * 5 / 60} мин).\n• Игра не была на экране: $outside замеров.\n• Кадров экрана сохранено: $captures.\n\nСЕТЬ\n• Уровень Wi-Fi: $wifiText. Чем ближе к нулю, тем сильнее сигнал.\n• Медиана контрольного TCP-подключения к игровому адресу: $median. Это НЕ игровой ping.\n• Неудачных контрольных подключений: $failed. Это не означает потерю игровых пакетов.\n\nВАЖНО\nAndroid не даёт приложению достоверно видеть регистрацию попаданий или все игровые пакеты. Захват экрана сохраняет кадры раз в 2 секунды, но пока не распознаёт выстрелы и попадания автоматически. Открытие игры не считается началом матча."
+        val median = if (tcp.isEmpty()) "нет данных" else "${tcp[tcp.size / 2]} мс"
+        val wifiText = if (wifi.isEmpty()) "не измерен" else "${wifi.minOrNull()}…${wifi.maxOrNull()} dBm"
+        reportText.text = "РАЗБОР ПОСЛЕДНЕЙ ДИАГНОСТИКИ\n\nПериод: ${rows.first()[0]} — ${rows.last()[0]}\nВсего замеров: ${rows.size}\n\nЧТО ПРОИСХОДИЛО\n• Arena Breakout была на экране: $foreground замеров (примерно ${foreground * 5 / 60} мин).\n• Игра не была на экране: $outside замеров.\n• Кадров экрана сохранено: $captures.\n\nСЕТЬ\n• Уровень Wi-Fi: $wifiText. Чем ближе к нулю, тем сильнее сигнал.\n• Медиана контрольного TCP-подключения к игровому адресу: $median. Это НЕ игровой ping.\n• Неудачных контрольных подключений: $failed. Это не означает потерю игровых пакетов.\n\nВАЖНО\nAndroid не даёт приложению достоверно видеть регистрацию попаданий или все игровые пакеты. Захват экрана сохраняет кадры раз в 2 секунды, но пока не распознаёт выстрелы и попадания автоматически. Открытие игры не считается началом матча."
     }
 
     @Suppress("DEPRECATION")
