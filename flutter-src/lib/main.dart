@@ -126,7 +126,7 @@ class _HomeShellState extends State<HomeShell> {
       _profiles = await SingBox.instance.getServerConfigs();
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }
       if (_profiles.isEmpty) { await _startSearch(); }
-      else if (!_connected) { await SingBox.instance.connectToServers(_profiles); }
+      else if (!_connected) { await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false); }
     } catch (e) {
       if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
     }
@@ -380,7 +380,7 @@ class _HomeShellState extends State<HomeShell> {
     final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
     _profiles = await SingBox.instance.getServerConfigs();
     if (imported.isEmpty) throw Exception('Движок не принял конфигурации WARP');
-    await SingBox.instance.connectToServers(imported);
+    await SingBox.instance.connectToServers(imported, waitUntilConnected: false);
     _blockModeActive = false;
     if (mounted) { setState(() { _message = 'Проверяем ${imported.length} туннелей через активную URL-test группу…'; _scanProgress = 0; _results = []; }); }
     final byId = {for (final p in imported) p.id: p};
@@ -427,7 +427,7 @@ class _HomeShellState extends State<HomeShell> {
       final values = samples[profile.id] ?? <int>[];
       final average = values.isEmpty ? 999999 : (values.reduce((a, b) => a + b) / values.length).round();
       final jitter = _averageJitter(values);
-      final loss = (5 - values.length).clamp(0, 5) * 20.0;
+      final loss = ((5 - values.length).clamp(0, 5) * 20).toDouble();
       final oldIndex = _results.indexWhere((r) => r.name == profile.name);
       if (oldIndex >= 0) {
         _results[oldIndex] = RouteResult(profile.name, average, values.length >= 3,
