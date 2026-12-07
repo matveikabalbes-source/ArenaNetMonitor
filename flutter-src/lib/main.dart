@@ -172,8 +172,8 @@ class _DashboardState extends State<Dashboard> {
 
     for (final c in game) {
       final old = _connectionTotals[c.id] ?? const [0, 0];
-      final up = c.uploadTotal < old[0] ? c.uploadTotal : c.uploadTotal;
-      final down = c.downloadTotal < old[1] ? c.downloadTotal : c.downloadTotal;
+      final up = c.uploadTotal;
+      final down = c.downloadTotal;
       _sentBytes += (up - old[0]).clamp(0, 1 << 60).toInt();
       _receivedBytes += (down - old[1]).clamp(0, 1 << 60).toInt();
       _connectionTotals[c.id] = [up, down];
