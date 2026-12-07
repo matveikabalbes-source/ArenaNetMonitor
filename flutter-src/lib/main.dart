@@ -101,6 +101,11 @@ class _HomeShellState extends State<HomeShell> {
       if (mounted) setState(() => _stats = value);
     });
     _groupsSub = SingBox.instance.watchGroups().listen(_handleGroups);
+    _connectionsSub = SingBox.instance.watchConnections().listen((connections) {
+      final game = connections.where((connection) =>
+        connection.isActive && (connection.processName?.contains('com.proximabeta.mf.uamo') ?? false)).toList();
+      if (mounted) setState(() => _gameConnections = game);
+    });
     _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
       if (!mounted || _busy || _manualStop) return;
       if (_connected) { _checkActiveRoute(); } else { _startSearch(force: true); }
@@ -128,6 +133,7 @@ class _HomeShellState extends State<HomeShell> {
     _statusSub?.cancel();
     _statsSub?.cancel();
     _groupsSub?.cancel();
+    _connectionsSub?.cancel();
     _subscriptionController.dispose();
     _searchTimer?.cancel();
     super.dispose();
