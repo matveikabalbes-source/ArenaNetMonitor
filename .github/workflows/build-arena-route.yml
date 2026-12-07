@@ -1,5 +1,5 @@
 name: Build Arena Route
-run-name: Complete route logic build final
+run-name: Complete route logic build final v2
 permissions:
   contents: read
   actions: write
