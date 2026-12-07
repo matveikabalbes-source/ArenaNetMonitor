@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:sing_box/sing_box.dart';
+import 'package:share_plus/share_plus.dart';
 
 const orange = Color(0xFFFF6A00);
 const graphite = Color(0xFF202329);
@@ -94,11 +95,38 @@ class _HomeShellState extends State<HomeShell> {
   int _scanTotal = 0;
   int _candidateCount = 300;
   int _lastCandidateCount = 0;
+  final DateTime _sessionStartedAt = DateTime.now();
+  final List<String> _sessionEvents = <String>[];
+  void _recordEvent(String message) {
+    _sessionEvents.add('${DateTime.now().toIso8601String()}  $message');
+    if (_sessionEvents.length > 500) _sessionEvents.removeAt(0);
+  }
+  String _buildSessionReport() {
+    final game = _gameConnections.map((c) => '- ${c.network.toUpperCase()} ${c.displayDestination}').join('\\n');
+    final routes = _results.take(100).map((r) => '- ${r.name}: ${r.success ? 'OK' : 'FAIL'}, RTT=${r.ping} ms, jitter=${r.jitterMs} ms, loss=${r.lossPercent}%, ${r.message}').join('\\n');
+    return [
+      'ARENA ROUTE VPN — SESSION REPORT', 'Generated: ${DateTime.now().toIso8601String()}',
+      'Session started: ${_sessionStartedAt.toIso8601String()}', 'VPN status: ${_status.name}',
+      'Searching: $_searching', 'Route: $_activeRouteName', 'Message: $_message',
+      'Profiles: ${_profiles.length}', 'Scan progress: $_scanProgress / $_scanTotal',
+      'Traffic: download=${_stats?.downloadSpeed ?? 0} B/s, upload=${_stats?.uploadSpeed ?? 0} B/s',
+      'Game connections: ${_gameConnections.length}\\n${game.isEmpty ? '(none detected)' : game}',
+      'Route probe results:\\n${routes.isEmpty ? '(none)' : routes}',
+      'Session events:\\n${_sessionEvents.isEmpty ? '(none recorded)' : _sessionEvents.join('\\n')}',
+      'NOTE: control-node RTT is not in-game ping or measured game UDP packet loss.',
+      'WARP keys, credentials and passwords are excluded.'
+    ].join('\\n');
+  }
+  Future<void> _shareSessionReport() async {
+    _recordEvent('Отчёт сформирован');
+    await Share.share(_buildSessionReport(), subject: 'Arena Route VPN — отчёт сессии');
+  }
 
   @override
   void initState() {
     super.initState();
     _statusSub = SingBox.instance.watchConnectionStatus().listen((value) {
+      if (_status != value) _recordEvent('VPN status: ${value.name}');
       if (mounted) setState(() => _status = value);
     });
     _statsSub = SingBox.instance.watchConnectionStats().listen((value) {
@@ -108,8 +136,10 @@ class _HomeShellState extends State<HomeShell> {
     _connectionsSub = SingBox.instance.watchConnections().listen((connections) {
       final game = connections.where((connection) =>
         connection.isActive && (connection.processName?.contains('com.proximabeta.mf.uamo') ?? false)).toList();
+      if (game.length != _gameConnections.length) _recordEvent('Game connections: ${game.length}');
       if (mounted) setState(() => _gameConnections = game);
     });
+    _recordEvent('App launched');
     _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
       // Background checks are allowed only while the user has an active VPN session.
       // Never start a tunnel or a route scan after the user has disconnected.
@@ -417,6 +447,7 @@ class _HomeShellState extends State<HomeShell> {
       links.add(_warpLink(privateKey, endpointCandidate.substring(0, i),
         int.parse(endpointCandidate.substring(i + 1)), peerKey, v4, v6, reserved, 'WARP-${index.toString().padLeft(3, '0')}'));
     }
+    _recordEvent('Cloudflare WARP candidates created: ${links.length}');
     if (mounted) setState(() { _message = 'Найдено ${links.length} кандидатов. Добавляем в библиотеку…'; _scanTotal = links.length; });
     if (_manualStop) return;
     await SingBox.instance.importServerConfigs(links.join('\n'));
@@ -496,6 +527,7 @@ class _HomeShellState extends State<HomeShell> {
       return a.jitterMs.compareTo(b.jitterMs);
     });
     _profiles = await SingBox.instance.getServerConfigs();
+    _recordEvent('Search complete: ${_scanProgress} checked; ${successful.length} successful');
     if (mounted) setState(() => _message = 'Проверенные маршруты добавлены в автоматический выбор');
   }
 
@@ -679,7 +711,7 @@ class _HomeShellState extends State<HomeShell> {
         actions: [IconButton(onPressed: _admin, icon: const Icon(Icons.admin_panel_settings_outlined))]),
       body: !_initialized ? const Center(child: CircularProgressIndicator(color: orange)) :
         IndexedStack(index: _tab, children: [
-          _home(), _library(), _searchPage(),
+          _home(), _library(), _searchPage(), _reportPage(),
         ]),
       bottomNavigationBar: NavigationBar(
         backgroundColor: panel, indicatorColor: orange.withValues(alpha: .2),
@@ -688,6 +720,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'VPN'),
           NavigationDestination(icon: Icon(Icons.storage), label: 'Библиотека'),
           NavigationDestination(icon: Icon(Icons.radar), label: 'Поиск'),
+          NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Отчёт'),
         ],
       ),
     );
@@ -753,6 +786,23 @@ class _HomeShellState extends State<HomeShell> {
     const SizedBox(height: 12),
     OutlinedButton.icon(onPressed: () => SingBox.instance.openVpnSettings(),
       icon: const Icon(Icons.settings), label: const Text('НАСТРОИТЬ ALWAYS-ON И БЛОКИРОВКУ БЕЗ VPN')),
+  ]);
+
+  Widget _reportPage() => ListView(padding: const EdgeInsets.all(16), children: [
+    Text('ОТЧЁТ СЕССИИ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+    const SizedBox(height: 8),
+    const Text('Состояние VPN, маршрут, результаты проверок, игровые соединения и события. Секретные ключи и пароли не включаются.', style: TextStyle(color: muted)),
+    const SizedBox(height: 14),
+    FilledButton.icon(onPressed: _shareSessionReport, icon: const Icon(Icons.share), label: const Text('СФОРМИРОВАТЬ И ОТПРАВИТЬ ОТЧЁТ')),
+    const SizedBox(height: 10),
+    OutlinedButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: _buildSessionReport())).then((_) => _snack('Отчёт скопирован')),
+      icon: const Icon(Icons.copy), label: const Text('КОПИРОВАТЬ ОТЧЁТ')),
+    const SizedBox(height: 14),
+    Text('Записано событий: ${_sessionEvents.length}', style: const TextStyle(color: muted)),
+    Text('Результатов проверки: ${_results.length}', style: const TextStyle(color: muted)),
+    Text('Игровых соединений сейчас: ${_gameConnections.length}', style: const TextStyle(color: muted)),
+    const SizedBox(height: 10),
+    const Text('Контрольный RTT не равен игровому ping.', style: TextStyle(color: muted, fontSize: 12)),
   ]);
 
   Widget _library() => ListView(padding: const EdgeInsets.all(16), children: [
