@@ -22,7 +22,7 @@ class GameEventAnalyzer(private val outputDir: File) {
         outputDir.mkdirs()
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         File(outputDir, "game_events_$stamp.csv").apply {
-            writeText("timestamp,elapsed_ms,event,state,ocr_text\\n")
+            writeText("timestamp,elapsed_ms,event,state,ocr_text\n")
         }
     }
 
@@ -35,7 +35,7 @@ class GameEventAnalyzer(private val outputDir: File) {
         try {
             recognizer.process(InputImage.fromBitmap(bitmap, 0))
                 .addOnSuccessListener { result ->
-                    val text = result.text.replace("\\n", " ").replace("\\r", " ").trim()
+                    val text = result.text.replace("\n", " ").replace("\r", " ").trim()
                     val normalized = text.lowercase(Locale.US)
                     val state = classifyState(normalized)
                     val marker = classifyMarker(normalized)
@@ -72,8 +72,8 @@ class GameEventAnalyzer(private val outputDir: File) {
 
     @Synchronized
     private fun append(timestamp: String, elapsed: Long, event: String, state: String, text: String) {
-        val safe = text.replace("\\", "\\\\").replace("\"", "\"\"").replace("\\n", " ")
-        logFile.appendText("\"$timestamp\",$elapsed,$event,$state,\"$safe\"\\n")
+        val safe = text.replace("\\", "\\\\").replace("\"", "\"\"").replace("\n", " ")
+        logFile.appendText("\"$timestamp\",$elapsed,$event,$state,\"$safe\"\n")
     }
 
     fun close() {
