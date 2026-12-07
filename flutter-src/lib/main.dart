@@ -111,7 +111,8 @@ class _HomeShellState extends State<HomeShell> {
       await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true));
       _profiles = await SingBox.instance.getServerConfigs();
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }
-      if (_profiles.isEmpty) { await _startSearch(); }\n      else if (!_connected) { await SingBox.instance.connectToServers(_profiles); }
+      if (_profiles.isEmpty) { await _startSearch(); }
+      else if (!_connected) { await SingBox.instance.connectToServers(_profiles); }
     } catch (e) {
       if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
     }
@@ -218,7 +219,13 @@ class _HomeShellState extends State<HomeShell> {
     } catch (e) {
       if (mounted) setState(() => _message = 'Поиск продолжается. Последняя ошибка: $e');
     } finally {
-      if (mounted && _connected && _groups.any((g) => g.items.any((item) => item.urlTestDelay != null && item.urlTestDelay! > 0))) {\n        setState(() => _searching = false);\n      }\n    }\n  }\n\n  Future<void> _registerWarpAndScan() async {
+      if (mounted && _connected && _groups.any((g) => g.items.any((item) => item.urlTestDelay != null && item.urlTestDelay! > 0))) {
+        setState(() => _searching = false);
+      }
+    }
+  }
+
+  Future<void> _registerWarpAndScan() async {
     String privateKey;
     String clientId;
     String endpoint;
