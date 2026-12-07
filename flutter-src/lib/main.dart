@@ -106,6 +106,12 @@ class _DashboardState extends State<Dashboard> {
         allowBypass: false,
       ));
       _profiles = await SingBox.instance.getServerConfigs();
+      // Remove synthetic WARP candidates left by the previous experimental build.
+      // User-imported provider profiles are preserved.
+      for (final stale in _profiles.where((p) => p.name.startsWith('WARP-')).toList()) {
+        await SingBox.instance.removeServerConfig(stale.id);
+      }
+      _profiles = await SingBox.instance.getServerConfigs();
       final direct = _profiles.where((p) => p.id == 'arena-direct-baseline').firstOrNull;
       if (direct == null) {
         await SingBox.instance.addServerConfig(SingBoxServerConfig.fromOutbound(
