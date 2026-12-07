@@ -102,9 +102,15 @@ class MainActivity : Activity() {
     }
 
     private fun startJarvis() {
+        status.text = "Передаю команду запуска голосовой службе…"
         val intent = Intent(this, WakeWordService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        status.text = "Запускаю микрофон и голосовой движок…"
+        try {
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        } catch (e: SecurityException) {
+            status.text = "Android запретил фоновый микрофон: ${e.message ?: "проверьте разрешения"}"
+        } catch (e: Exception) {
+            status.text = "Не удалось запустить службу: ${e.javaClass.simpleName}: ${e.message ?: "без подробностей"}"
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
