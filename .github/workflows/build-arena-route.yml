@@ -1,0 +1,29 @@
+name: Build Arena Route VPN
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "arena-route-vpn" ]
+    paths:
+      - "settings.gradle.kts"
+      - "build.gradle.kts"
+      - "app/**"
+      - ".github/workflows/build-arena-route.yml"
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build debug APK
+        run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arena-Route-VPN-debug
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
