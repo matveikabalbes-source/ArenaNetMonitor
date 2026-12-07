@@ -608,7 +608,7 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _library() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('БИБЛИОТЕКА ТУННЕЛЕЙ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-    const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
+    const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),\n    const SizedBox(height: 6),\n    const Text('RTT и сбои — контрольные HTTP-пробы через туннель, не игровой ping и не потери игровых UDP-пакетов.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 14),
     FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),
     if (_results.any((r) => r.success)) OutlinedButton.icon(onPressed: _busy ? null : _connectBest, icon: const Icon(Icons.flash_on), label: const Text('ПОДКЛЮЧИТЬ ЛУЧШИЙ МАРШРУТ')),
@@ -620,7 +620,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget _searchPage() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('АВТОМАТИЧЕСКИЙ ПОИСК', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 8),
-    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),
+    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),\n    const SizedBox(height: 6),\n    const Text('Измерения показывают качество маршрута до контрольного узла. Игровой ping и реальные потери Arena Breakout этим не подменяются.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 12),
     SegmentedButton<int>(
       segments: const [
