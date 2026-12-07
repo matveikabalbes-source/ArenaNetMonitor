@@ -62,7 +62,17 @@ class MonitorService : Service() {
             try {
                 val now = SystemClock.elapsedRealtime()
                 updateForeground(20_000L)
-                val state = if (gameForeground) "GAME_OPEN_IDLE" else "GAME_NOT_FOREGROUND"
+                val eventDir = File(getExternalFilesDir(null), "events")
+                val latestEvents = eventDir.listFiles()?.filter { it.name.startsWith("game_events_") && it.extension == "csv" }?.maxByOrNull { it.lastModified() }
+                val latestEventLine = latestEvents?.readLines()?.lastOrNull().orEmpty()
+                val ocrState = latestEventLine.split(",").getOrNull(3)?.trim().orEmpty()
+                val state = if (!gameForeground) "GAME_NOT_FOREGROUND" else when (ocrState) {
+                    "LIKELY_MATCH_HUD" -> "LIKELY_IN_MATCH_OCR"
+                    "LIKELY_MENU" -> "LIKELY_MENU_OCR"
+                    "LOADING_OR_CONNECTING" -> "LOADING_OCR"
+                    "DEAD_OR_SPECTATING" -> "DEAD_OR_SPECTATING_OCR"
+                    else -> "GAME_FOREGROUND_STATE_UNCERTAIN"
+                }
                 var dns: Long? = null
                 var tcpGame: Long? = null
                 var tcpCloud: Long? = null
