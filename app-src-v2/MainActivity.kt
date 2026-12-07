@@ -22,6 +22,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 class MainActivity : Activity() {
     private val captureRequest = 701
@@ -151,7 +153,8 @@ class MainActivity : Activity() {
         val technicalContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         technicalContent.addView(Button(this).apply { text = "Обновить технические данные"; setOnClickListener { refreshTechnicalReport() } })
         technicalContent.addView(Button(this).apply { text = "Скопировать все данные"; setOnClickListener { copyTechnicalReport() } })
-        technicalContent.addView(Button(this).apply { text = "Сохранить полный отчёт файлом"; setOnClickListener { saveTechnicalReport() } })
+        technicalContent.addView(Button(this).apply { text = "Сохранить текстовый отчёт"; setOnClickListener { saveTechnicalReport() } })
+        technicalContent.addView(Button(this).apply { text = "Сохранить полный пакет с кадрами (ZIP)"; setOnClickListener { saveFullPackage() } })
         technicalContent.addView(Button(this).apply { text = "Отправить ChatGPT на анализ"; setOnClickListener { shareTechnicalReport() } })
         technicalContent.addView(technicalText)
         technicalPage.addView(technicalContent)
@@ -249,6 +252,41 @@ class MainActivity : Activity() {
         startActivityForResult(intent, exportRequest)
     }
 
+    private fun saveFullPackage() {
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "application/zip"
+            putExtra(Intent.EXTRA_TITLE, "ArenaNetMonitor_FullReport.zip")
+        }
+        startActivityForResult(intent, 703)
+    }
+    private fun zipDirectory(zip: ZipOutputStream, directory: File, prefix: String) {
+        val files = directory.listFiles() ?: return
+        for (file in files) {
+            if (file.isDirectory) zipDirectory(zip, file, prefix + file.name + "/")
+            else {
+                zip.putNextEntry(ZipEntry(prefix + file.name))
+                file.inputStream().use { input -> input.copyTo(zip) }
+                zip.closeEntry()
+            }
+        }
+    }
+    private fun writeFullPackage(uri: android.net.Uri) {
+        contentResolver.openOutputStream(uri)?.use { output ->
+            ZipOutputStream(output).use { zip ->
+                val base = getExternalFilesDir(null)
+                for (folder in listOf("reports", "events", "captures")) {
+                    val dir = File(base, folder)
+                    if (dir.exists()) zipDirectory(zip, dir, "$folder/")
+                }
+                zip.putNextEntry(ZipEntry("README.txt"))
+                val note = "OCR events describe visible UI clues only; they do not prove server-side hit registration. DNS/TCP probes are control checks, not in-game ping or proof of game packet loss.\n"
+                zip.write(note.toByteArray(Charsets.UTF_8))
+                zip.closeEntry()
+            }
+        } ?: throw IllegalStateException("Не удалось открыть файл для записи")
+    }
+
     private fun shareTechnicalReport() {
         refreshTechnicalReport()
         val send = Intent(Intent.ACTION_SEND).apply {
@@ -326,6 +364,11 @@ class MainActivity : Activity() {
         if (requestCode == exportRequest && resultCode == RESULT_OK && data?.data != null) {
             try { contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingExportText.toByteArray(Charsets.UTF_8)) }; Toast.makeText(this, "Отчёт сохранён", Toast.LENGTH_LONG).show() }
             catch (e: Exception) { Toast.makeText(this, "Ошибка сохранения: ${e.message}", Toast.LENGTH_LONG).show() }
+            return
+        }
+        if (requestCode == 703 && resultCode == RESULT_OK && data?.data != null) {
+            try { writeFullPackage(data.data!!); Toast.makeText(this, "Полный пакет с кадрами сохранён", Toast.LENGTH_LONG).show() }
+            catch (e: Exception) { Toast.makeText(this, "Ошибка ZIP-экспорта: ${e.message}", Toast.LENGTH_LONG).show() }
             return
         }
         if (requestCode == captureRequest && resultCode == RESULT_OK && data != null) {
