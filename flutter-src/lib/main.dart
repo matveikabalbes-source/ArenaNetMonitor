@@ -227,24 +227,19 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _checkActiveRoute() async {
+    // Never run URL-test selection while Arena Breakout has active connections:
+    // a selector update can change the outbound and interrupt an ongoing match.
+    if (_gameConnections.isNotEmpty) {
+      if (mounted && !_searching) {
+        setState(() => _message = 'Матч идёт: текущий маршрут закреплён, проверку переключения отложили');
+      }
+      return;
+    }
     if (_searching) {
       await _refreshGroups();
       return;
     }
-    if (_gameConnections.isEmpty) {
-      await _refreshGroups();
-      return;
-    }
-    try {
-      final result = await SingBox.instance.pingCurrentServer(timeout: const Duration(seconds: 12));
-      if (!result.success) {
-        if (mounted) setState(() { _searching = true; _message = 'Игровой маршрут ухудшился — ищем замену…'; });
-        await _refreshGroups(force: true);
-      }
-    } catch (_) {
-      if (mounted) setState(() { _searching = true; _message = 'Игровой маршрут потерян — ищем замену…'; });
-      await _refreshGroups(force: true);
-    }
+    await _refreshGroups();
   }
 
   Future<void> _refreshGroups({bool force = false}) async {
@@ -661,7 +656,7 @@ class _HomeShellState extends State<HomeShell> {
           : const Icon(Icons.power_settings_new, size: 76, color: Colors.white)),
     )),
     const SizedBox(height: 24),
-    Center(child: Text(_connected ? 'VPN ВКЛЮЧЁН' : _searching ? 'ПОИСК ТУННЕЛЕЙ…' : 'НАЖМИ ДЛЯ ПОДКЛЮЧЕНИЯ',
+    Center(child: Text(_searching ? 'ПОИСК ТУННЕЛЕЙ…' : _connected ? 'VPN ВКЛЮЧЁН' : 'НАЖМИ ДЛЯ ПОДКЛЮЧЕНИЯ',
       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
     const SizedBox(height: 18),
     _panelCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
