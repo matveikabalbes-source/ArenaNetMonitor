@@ -575,6 +575,19 @@ class _HomeShellState extends State<HomeShell> {
       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
     const SizedBox(height: 18),
     _panelCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('ARENA BREAKOUT', style: TextStyle(color: orange, fontSize: 11, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      Text(_gameConnections.isEmpty
+        ? 'Игровой трафик не обнаружен'
+        : 'Игровых соединений: ${_gameConnections.length} • UDP: ${_gameConnections.where((c) => c.network == 'udp').length}'),
+      ..._gameConnections.take(3).map((connection) => Padding(
+        padding: const EdgeInsets.only(top: 5),
+        child: Text('${connection.network.toUpperCase()} • ${connection.displayDestination}',
+          style: const TextStyle(color: muted, fontSize: 12)),
+      )),
+    ])),
+    const SizedBox(height: 12),
+    _panelCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('СОСТОЯНИЕ', style: TextStyle(color: muted, fontSize: 11, fontWeight: FontWeight.bold)),
       const SizedBox(height: 6), Text('Текущий маршрут: $_activeRouteName', style: const TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 10), Text(_message),
