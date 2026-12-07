@@ -39,29 +39,9 @@ jobs:
                   raise SystemExit("Не найдено место для добавления разрешения")
               s = s.replace(anchor, anchor + "\n" + permission, 1)
           if "<queries>" not in s:
-              s = s.replace("<application", '    <queries>\\n        <package android:name="com.proximabeta.mf.uamo" />\\n    </queries>\\n    <application', 1)
+              s = s.replace("<application", '    <queries>\n        <package android:name="com.proximabeta.mf.uamo" />\n    </queries>\n    <application', 1)
           p.write_text(s)
           print("PACKAGE_USAGE_STATS и видимость Arena Breakout настроены")
-          PY
-
-      - name: Fix Kotlin variable types
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path("project/app/src/main/java/com/example/arenanetmonitor/MonitorService.kt")
-          s = p.read_text()
-          replacements = [
-              ('var dns = ""', 'var dns: Long? = null'),
-              ('var gameTcp = ""', 'var gameTcp: Long? = null'),
-              ('var cloudTcp = ""', 'var cloudTcp: Long? = null'),
-              ('dns, gameTcp, cloudTcp', 'dns ?: "", gameTcp ?: "", cloudTcp ?: ""')
-          ]
-          for old, new in replacements:
-              if old not in s:
-                  raise SystemExit("Не найдена ожидаемая строка: " + old)
-              s = s.replace(old, new)
-          p.write_text(s)
-          print("Исходник исправлен")
           PY
 
       - name: Set up Gradle
