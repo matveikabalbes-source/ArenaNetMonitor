@@ -138,6 +138,8 @@ class _HomeShellState extends State<HomeShell> {
   int _lastRunFailed = 0;
   String _lastGameSignature = '';
   String? _pinnedProfileId;
+  int? _pinnedBaselineGamePing;
+  int? _pinnedImprovedGamePing;
 
   String _redact(String value) => value
       .replaceAll(RegExp(r'(private[_-]?key|public[_-]?key|password|token|client[_-]?id|secret|uuid|authorization|api[_-]?key|access[_-]?key|refresh[_-]?token|bearer)\s*[:=]\s*[^,\s]+', caseSensitive: false), r'$1=[REDACTED]')
@@ -290,6 +292,8 @@ class _HomeShellState extends State<HomeShell> {
       await SingBox.instance.addAppToBypass('com.arena.routevpn');
       _profiles = await SingBox.instance.getServerConfigs();
       _pinnedProfileId = await _secure.read(key: 'arena_pinned_profile_id');
+      _pinnedBaselineGamePing = int.tryParse(await _secure.read(key: 'arena_pinned_baseline_ping') ?? '');
+      _pinnedImprovedGamePing = int.tryParse(await _secure.read(key: 'arena_pinned_improved_ping') ?? '');
       if (_pinnedProfileId != null && !_profiles.any((p) => p.id == _pinnedProfileId)) {
         _recordEvent('PINNED_PROFILE_MISSING id=$_pinnedProfileId');
         _pinnedProfileId = null;
@@ -964,25 +968,65 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _pinRoute(RouteResult route) async {
     final profile = _firstOrNull(_profiles.where((p) => p.id == route.profileId));
     if (profile == null || !route.success) {
-      _snack('Закрепить можно только существующий профиль с успешной проверкой');
+      _snack('Закрепить можно только существующий профиль с успешной контрольной проверкой');
       return;
     }
     if (_gameConnections.isNotEmpty && _pinnedProfileId != profile.id) {
       _snack('Сначала заверши игровую сессию. Активный маршрут не переключаем во время игры.');
       return;
     }
+    final before = TextEditingController();
+    final after = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Подтвердить улучшение в игре'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Введи игровой ping ДО и ПОСЛЕ переключения. Закрепление разрешено только если новый результат лучше. Это ручная фиксация твоих игровых замеров, не контрольный ping узла.'),
+          const SizedBox(height: 12),
+          TextField(controller: before, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Было, мс')),
+          const SizedBox(height: 8),
+          TextField(controller: after, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Стало, мс')),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('ОТМЕНА')),
+          FilledButton(onPressed: () {
+            final a = int.tryParse(before.text.trim());
+            final b = int.tryParse(after.text.trim());
+            if (a == null || b == null || a <= 0 || b <= 0 || b >= a) {
+              ScaffoldMessenger.of(dialogContext).showSnackBar(const SnackBar(content: Text('Нужно указать два значения, и «стало» должно быть меньше «было».')));
+              return;
+            }
+            Navigator.pop(dialogContext, true);
+          }, child: const Text('ЗАКРЕПИТЬ')),
+        ],
+      ),
+    );
+    if (confirmed != true) { before.dispose(); after.dispose(); return; }
+    final baseline = int.parse(before.text.trim());
+    final improved = int.parse(after.text.trim());
+    before.dispose();
+    after.dispose();
     _pinnedProfileId = profile.id;
+    _pinnedBaselineGamePing = baseline;
+    _pinnedImprovedGamePing = improved;
     await _secure.write(key: 'arena_pinned_profile_id', value: profile.id);
-    _recordEvent('ROUTE_PINNED name=${profile.name} endpoint=${profile.server}:${profile.port} control_rtt=${route.ping}ms');
+    await _secure.write(key: 'arena_pinned_baseline_ping', value: '$baseline');
+    await _secure.write(key: 'arena_pinned_improved_ping', value: '$improved');
+    _recordEvent('ROUTE_PINNED_MANUAL name=${profile.name} endpoint=${profile.server}:${profile.port} game_ping_before=${baseline}ms game_ping_after=${improved}ms control_probe_rtt=${route.ping}ms');
     await _persistDiagnostics();
-    if (mounted) setState(() => _message = 'Закреплён маршрут ${profile.name}. Автопоиск больше не заменит его.');
-    _snack('Маршрут закреплён. Для отмены выбери «Снять закрепление».');
+    if (mounted) setState(() => _message = 'Закреплён ${profile.name}: игровой ping ${baseline} → ${improved} мс. Автопоиск не заменит его.');
+    _snack('Улучшенный маршрут закреплён.');
   }
 
   Future<void> _unpinRoute() async {
     final oldId = _pinnedProfileId;
     _pinnedProfileId = null;
     await _secure.delete(key: 'arena_pinned_profile_id');
+    await _secure.delete(key: 'arena_pinned_baseline_ping');
+    await _secure.delete(key: 'arena_pinned_improved_ping');
+    _pinnedBaselineGamePing = null;
+    _pinnedImprovedGamePing = null;
     _recordEvent('ROUTE_UNPINNED id=${oldId ?? 'none'}');
     await _persistDiagnostics();
     if (mounted) setState(() => _message = 'Закрепление снято. Автоматический выбор снова разрешён.');
@@ -1204,7 +1248,7 @@ class _HomeShellState extends State<HomeShell> {
     if (_pinnedProfileId != null) Card(color: const Color(0xFF24352B), child: ListTile(
       leading: const Icon(Icons.push_pin, color: Colors.greenAccent),
       title: const Text('ЗАКРЕПЛЁННЫЙ МАРШРУТ'),
-      subtitle: Text(_profiles.where((p) => p.id == _pinnedProfileId).isEmpty ? 'Профиль не найден' : '${_profiles.firstWhere((p) => p.id == _pinnedProfileId).name} • ${_profiles.firstWhere((p) => p.id == _pinnedProfileId).server}:${_profiles.firstWhere((p) => p.id == _pinnedProfileId).port}'),
+      subtitle: Text((_profiles.where((p) => p.id == _pinnedProfileId).isEmpty ? 'Профиль не найден' : '${_profiles.firstWhere((p) => p.id == _pinnedProfileId).name} • ${_profiles.firstWhere((p) => p.id == _pinnedProfileId).server}:${_profiles.firstWhere((p) => p.id == _pinnedProfileId).port}') + (_pinnedBaselineGamePing != null && _pinnedImprovedGamePing != null ? ' • игровой ping ${_pinnedBaselineGamePing} → ${_pinnedImprovedGamePing} мс' : '')),
       trailing: TextButton(onPressed: _unpinRoute, child: const Text('СНЯТЬ')),
     )),
     const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
