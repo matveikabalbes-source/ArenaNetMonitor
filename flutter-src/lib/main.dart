@@ -48,7 +48,7 @@ class ArenaRouteApp extends StatelessWidget {
 }
 
 class RouteResult {
-  RouteResult(this.name, this.ping, this.success, this.message, {this.jitterMs = 0, this.lossPercent = 100});
+  RouteResult(this.name, this.ping, this.success, this.message, {this.jitterMs = -1, this.lossPercent = -1});
   final String name;
   final int ping;
   final bool success;
@@ -141,7 +141,7 @@ class _HomeShellState extends State<HomeShell> {
       final previous = _firstOrNull(_results.where((r) => r.name == item.tag));
       final delay = item.urlTestDelay ?? previous?.ping ?? 0;
       return RouteResult(item.tag, delay, item.urlTestDelay != null && item.urlTestDelay! > 0,
-        previous?.message ?? '', jitterMs: previous?.jitterMs ?? 0, lossPercent: previous?.lossPercent ?? 100);
+        previous?.message ?? '', jitterMs: previous?.jitterMs ?? -1, lossPercent: previous?.lossPercent ?? -1);
     }).toList();
     if (working.isNotEmpty) {
       setState(() {
@@ -603,12 +603,16 @@ class _HomeShellState extends State<HomeShell> {
     ..._results.take(100).map((r) => _routeTile(r)),
   ]);
 
-  Widget _routeTile(RouteResult r) => Card(child: ListTile(
-    leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
-    title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-    subtitle: Text(r.success ? 'RTT ${r.ping} мс • jitter ${r.jitterMs} мс • сбои проб ${r.lossPercent.toStringAsFixed(0)}%' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
-    trailing: _groups.any((g) => g.selected == r.name) ? const Text('АКТИВЕН', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)) : Text(r.success ? '${r.ping} ms' : '—', style: const TextStyle(fontWeight: FontWeight.bold)),
-  ));
+  Widget _routeTile(RouteResult r) {
+    final jitterText = r.jitterMs < 0 || r.jitterMs >= 999999 ? '—' : '${r.jitterMs}';
+    final lossText = r.lossPercent < 0 ? '—' : '${r.lossPercent.toStringAsFixed(0)}%';
+    return Card(child: ListTile(
+      leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
+      title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(r.success ? 'RTT ${r.ping} мс • jitter $jitterText мс • сбои проб $lossText' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
+      trailing: _groups.any((g) => g.selected == r.name) ? const Text('АКТИВЕН', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)) : Text(r.success ? '${r.ping} ms' : '—', style: const TextStyle(fontWeight: FontWeight.bold)),
+    ));
+  }
 
   Widget _panelCard(Widget child) => Card(child: Padding(padding: const EdgeInsets.all(16), child: child));
   Widget _metric(String title, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
