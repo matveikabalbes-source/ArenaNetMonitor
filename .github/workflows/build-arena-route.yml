@@ -1,4 +1,4 @@
-name: Build Arena Route VPN
+name: Build Arena Route VPN (verified)
 on:
   workflow_dispatch:
   push:
