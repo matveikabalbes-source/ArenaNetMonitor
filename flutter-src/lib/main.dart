@@ -341,7 +341,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _toggleVpn() async {
-    if (_busy) return;
+    if (_busy && !_searching) return;
     // A second press always means STOP, including while route discovery is running.
     if (_connected || _searching ||
         _status == SingBoxConnectionStatus.connecting ||
@@ -354,7 +354,8 @@ class _HomeShellState extends State<HomeShell> {
         _blockModeActive = false;
         if (mounted) setState(() => _message = 'VPN отключён');
       } catch (e) {
-        if (mounted) setState(() => _message = 'Ошибка отключения: $e');
+        _recordError('vpn_disconnect', e, StackTrace.current);
+      if (mounted) setState(() => _message = 'Ошибка отключения: $e');
       } finally {
         if (mounted) setState(() => _busy = false);
       }
@@ -366,14 +367,20 @@ class _HomeShellState extends State<HomeShell> {
     try {
       _profiles = await SingBox.instance.getServerConfigs();
       if (_bestProfiles.isEmpty) {
-        // Never connect an unverified or stale library. Search first while the
-        // system VPN is stopped; the user can then connect the measured finalists.
+        final profileById = {for (final p in _profiles) p.id: p};
+        _bestProfiles = _results.where((r) => r.success && r.profileId.isNotEmpty)
+            .take(16).map((r) => profileById[r.profileId])
+            .whereType<SingBoxServerConfig>().toList();
+      }
+      if (_bestProfiles.isEmpty) {
         unawaited(_startSearch());
       } else {
+        _recordEvent('VPN_CONNECT_REQUEST verified_profiles=${_bestProfiles.length}');
         await SingBox.instance.connectToServers(_bestProfiles);
         if (mounted) setState(() => _message = 'VPN подключён через проверенные маршруты');
       }
     } catch (e) {
+      _recordError('vpn_connect', e, StackTrace.current);
       if (mounted) setState(() => _message = 'Не удалось подключиться: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -1112,7 +1119,7 @@ class _HomeShellState extends State<HomeShell> {
   Widget _home() => ListView(padding: const EdgeInsets.all(18), children: [
     const SizedBox(height: 12),
     Center(child: InkWell(
-      onTap: _busy ? null : _toggleVpn,
+      onTap: _toggleVpn,
       borderRadius: BorderRadius.circular(100),
       child: AnimatedContainer(duration: const Duration(milliseconds: 200), width: 150, height: 150,
         decoration: BoxDecoration(
@@ -1181,9 +1188,9 @@ class _HomeShellState extends State<HomeShell> {
       Clipboard.setData(ClipboardData(text: _buildSessionReport())).then((_) => _snack('Отчёт скопирован в буфер обмена'));
     }, icon: const Icon(Icons.copy), label: const Text('СКОПИРОВАТЬ ТЕКСТ ОТЧЁТА')),
     const SizedBox(height: 14),
-    Text('Записано событий: ${_sessionEvents.length}', style: const TextStyle(color: muted)),
-    Text('Результатов проверки: ${_results.length}', style: const TextStyle(color: muted)),
-    Text('Игровых соединений сейчас: ${_gameConnections.length}', style: const TextStyle(color: muted)),
+    Text('Последняя проверка: $_scanProgress / $_scanTotal', style: const TextStyle(color: muted)),
+    Text('Ответили: $_lastRunSucceeded • Без ответа: $_lastRunFailed', style: const TextStyle(color: muted)),
+    Text('Технические события и ошибки включены в полный текст отчёта.', style: const TextStyle(color: muted)),
     const SizedBox(height: 10),
     const Text('Контрольный RTT не равен игровому ping.', style: TextStyle(color: muted, fontSize: 12)),
   ]);
@@ -1197,7 +1204,7 @@ class _HomeShellState extends State<HomeShell> {
     FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),
     if (_results.any((r) => r.success)) OutlinedButton.icon(onPressed: _busy ? null : _connectBest, icon: const Icon(Icons.flash_on), label: const Text('ПОДКЛЮЧИТЬ ЛУЧШИЙ МАРШРУТ')),
     const SizedBox(height: 12),
-    ..._results.take(100).map((r) => _routeTile(r)),
+    ..._results.map((r) => _routeTile(r)),
     if (_results.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Пока нет результатов проверки. Запусти поиск туннелей.', textAlign: TextAlign.center, style: TextStyle(color: muted))),
   ]);
 
@@ -1227,17 +1234,125 @@ class _HomeShellState extends State<HomeShell> {
     ..._results.take(100).map((r) => _routeTile(r)),
   ]);
 
-  Widget _routeTile(RouteResult r) {
-    final jitterText = r.jitterMs < 0 || r.jitterMs >= 999999 ? '—' : '${r.jitterMs}';
-    final lossText = r.lossPercent < 0 ? '—' : '${r.lossPercent.toStringAsFixed(0)}%';
-    return Card(child: ListTile(
-      leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
-      title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text(r.success ? 'RTT ${r.ping} мс • jitter $jitterText мс • сбои проб $lossText' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: _groups.any((g) => g.selected == r.name) ? const Text('АКТИВЕН', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)) : Text(r.success ? '${r.ping} ms' : '—', style: const TextStyle(fontWeight: FontWeight.bold)),
-    ));
+  Future<void> _connectRoute(RouteResult route) async {
+    if (_gameConnections.isNotEmpty) {
+      _snack('Маршрут нельзя менять во время игрового матча');
+      return;
+    }
+    final profile = _firstOrNull(_profiles.where((p) => p.id == route.profileId));
+    if (profile == null) {
+      _snack('Профиль не найден');
+      return;
+    }
+    try {
+      await SingBox.instance.connectToServers([profile]);
+      _bestProfiles = [profile];
+      _recordEvent('CONNECT_SINGLE_NODE profile=${profile.name} endpoint=${profile.server}:${profile.port}');
+      if (mounted) setState(() => _message = 'Подключено через ${profile.name}');
+    } catch (e, st) {
+      _recordError('connect_single_node', e, st);
+      _snack('Не удалось подключиться: $e');
+    }
   }
 
+  void _copyRouteReport(RouteResult r) {
+    final report = [
+      'NODE REPORT',
+      'Name: ${r.name}',
+      'Endpoint: ${r.server}:${r.port}',
+      'Protocol: ${r.protocol}',
+      'Profile ID: ${r.profileId}',
+      'Status: ${r.success ? 'RESPONDED' : 'NO RESPONSE'}',
+      'Control RTT: ${r.ping} ms',
+      'Jitter: ${r.jitterMs < 0 ? 'not measured' : r.jitterMs.toString() + ' ms'}',
+      'Control probe failures: ${r.failures}/${r.attempts} (${r.lossPercent < 0 ? 'not measured' : r.lossPercent.toStringAsFixed(1) + '%'})',
+      'Last checked: ${r.checkedAt?.toIso8601String() ?? 'unknown'}',
+      'Error: ${r.message}',
+      'NOTE: These are control-node probes, not Arena Breakout game ping or actual game packet loss.',
+    ].join('\n');
+    Clipboard.setData(ClipboardData(text: report)).then((_) => _snack('Отчёт узла скопирован'));
+  }
+
+  void _showRouteDetails(RouteResult r) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: panel,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(r.name, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 14),
+            _detailLine('Адрес и порт', r.endpoint),
+            _detailLine('Протокол', r.protocol.isEmpty ? 'неизвестен' : r.protocol),
+            _detailLine('Состояние', r.success ? 'Отвечает' : 'Нет ответа'),
+            _detailLine('Контрольный RTT', r.ping < 0 ? '—' : '${r.ping} мс'),
+            _detailLine('Jitter', r.jitterMs < 0 ? 'Не измерялся' : '${r.jitterMs} мс'),
+            _detailLine('Сбои контрольных проб', '${r.failures} из ${r.attempts} (${r.lossPercent < 0 ? 'не измерено' : r.lossPercent.toStringAsFixed(1) + '%'})'),
+            _detailLine('Последняя проверка', r.checkedAt?.toLocal().toString() ?? 'Нет данных'),
+            _detailLine('Профиль ID', r.profileId.isEmpty ? '—' : r.profileId),
+            if (r.message.isNotEmpty) _detailLine('Последняя ошибка', r.message),
+            const SizedBox(height: 12),
+            const Text('Потери здесь — доля неудачных контрольных проб. Это не реальные потери игровых UDP-пакетов.', style: TextStyle(color: muted, fontSize: 12)),
+            const SizedBox(height: 10),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _detailLine(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 5),
+    child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      SizedBox(width: 150, child: Text(label, style: const TextStyle(color: muted, fontSize: 12))),
+      Expanded(child: SelectableText(value, style: const TextStyle(fontSize: 13))),
+    ]),
+  );
+
+  Widget _routeTile(RouteResult r) {
+    final jitterText = r.jitterMs < 0 ? '—' : '${r.jitterMs} мс';
+    final attemptsText = r.attempts > 1
+        ? 'сбои проб ${r.failures}/${r.attempts}'
+        : (r.success ? 'контрольная проба OK' : 'контрольная проба: нет ответа');
+    final active = _groups.any((g) => g.selected == r.name);
+    return Card(
+      child: ListTile(
+        leading: Icon(r.success ? Icons.check_circle : Icons.error_outline,
+          color: r.success ? Colors.greenAccent : Colors.redAccent),
+        title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(
+          '${r.endpoint} • ${r.protocol} • ${r.success ? 'RTT ${r.ping} мс' : 'Нет ответа'} • jitter $jitterText • $attemptsText',
+          maxLines: 2, overflow: TextOverflow.ellipsis,
+        ),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (active) const Padding(
+            padding: EdgeInsets.only(right: 4),
+            child: Text('АКТИВЕН', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold, fontSize: 10)),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Действия с узлом',
+            onSelected: (action) {
+              switch (action) {
+                case 'details': _showRouteDetails(r); break;
+                case 'recheck': unawaited(_recheckRoute(r)); break;
+                case 'copy': _copyRouteReport(r); break;
+                case 'connect': unawaited(_connectRoute(r)); break;
+                case 'delete': unawaited(_removeRoute(r)); break;
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'details', child: Text('Подробности')),
+              PopupMenuItem(value: 'recheck', child: Text('Проверить ещё раз (5 проб)')),
+              PopupMenuItem(value: 'copy', child: Text('Скопировать отчёт узла')),
+              PopupMenuItem(value: 'connect', child: Text('Подключиться через узел')),
+              PopupMenuItem(value: 'delete', child: Text('Удалить из библиотеки')),
+            ],
+          ),
+        ]),
+      ),
+    );
+  }
   Widget _panelCard(Widget child) => Card(child: Padding(padding: const EdgeInsets.all(16), child: child));
   Widget _metric(String title, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
     Text(title, style: const TextStyle(color: muted, fontSize: 10, fontWeight: FontWeight.bold)),
