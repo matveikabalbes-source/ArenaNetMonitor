@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -210,7 +211,7 @@ class _HomeShellState extends State<HomeShell> {
     final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
     _profiles = await SingBox.instance.getServerConfigs();
     if (imported.isEmpty) throw Exception('Движок не принял конфигурации WARP');
-    if (mounted) setState(() { _message = 'Проверяем ${imported.length} туннелей…'; _scanProgress = 0; _results = []; });
+    if (mounted) { setState(() { _message = 'Проверяем ${imported.length} туннелей…'; _scanProgress = 0; _results = []; }); }
     final byId = {for (final p in imported) p.id: p};
     final successful = <SingBoxServerConfig>[];
     for (var start = 0; start < imported.length; start += 64) {
@@ -364,7 +365,7 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     if (!mounted) return;
-    Navigator.push(context, MaterialPageRoute(builder: (_) => AdminPage(
+    navigator.push(MaterialPageRoute(builder: (_) => AdminPage(
       onAddSubscription: _addSubscription,
       onVpnSettings: () => SingBox.instance.openVpnSettings(),
       controller: _subscriptionController,
@@ -431,7 +432,7 @@ class _HomeShellState extends State<HomeShell> {
     Text('БИБЛИОТЕКА ТУННЕЛЕЙ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
     const SizedBox(height: 14),
-    FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),
+    FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),\n    if (_results.any((r) => r.success)) OutlinedButton.icon(onPressed: _busy ? null : _connectBest, icon: const Icon(Icons.flash_on), label: const Text('ПОДКЛЮЧИТЬ ЛУЧШИЙ МАРШРУТ')),
     const SizedBox(height: 12),
     ..._results.take(100).map((r) => _routeTile(r)),
     if (_results.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Пока нет результатов проверки. Запусти поиск туннелей.', textAlign: TextAlign.center, style: TextStyle(color: muted))),
