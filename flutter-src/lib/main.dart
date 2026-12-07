@@ -666,5 +666,6 @@ class _DashboardState extends State<Dashboard> {
 
 extension _FirstOrNull<T> on Iterable<T> {
   T? get firstOrNull {
-    final iterator = this.iterator;\n    return iterator.moveNext() ? iterator.current : null;\n  }
+    final iterator = this.iterator;
+    return iterator.moveNext() ? iterator.current : null;\n  }
 }
