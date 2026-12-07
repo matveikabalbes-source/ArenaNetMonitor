@@ -389,14 +389,16 @@ class _HomeShellState extends State<HomeShell> {
     _lastCandidateCount = _candidateCount;
     final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-')).toList();
     if (warpProfiles.isEmpty) throw Exception('В библиотеке нет распознанных WARP-профилей');
-    await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
     _blockModeActive = false;
-    if (mounted) { setState(() { _message = 'Проверяем ${warpProfiles.length} туннелей через активную URL-test группу…'; _scanProgress = 0; _results = []; }); }
+    if (mounted) { setState(() { _message = 'Проверяем ${warpProfiles.length} туннелей небольшими партиями…'; _scanProgress = 0; _results = []; }); }
     final byId = {for (final p in warpProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
-    for (var start = 0; start < warpProfiles.length; start += 64) {
-      final batch = warpProfiles.skip(start).take(64).toList();
-      await for (final result in SingBox.instance.pingServers(batch, concurrency: 4, timeout: const Duration(seconds: 6))) {
+    // Never load hundreds of WireGuard outbounds into libbox at once.
+    // Reconfigure and probe at most 16 profiles per batch to limit native memory pressure.
+    for (var start = 0; start < warpProfiles.length; start += 16) {
+      final batch = warpProfiles.skip(start).take(16).toList();
+      await SingBox.instance.connectToServers(batch, waitUntilConnected: false);
+      await for (final result in SingBox.instance.pingServers(batch, concurrency: 2, timeout: const Duration(seconds: 5))) {
         final profile = byId[result.serverId];
         if (profile != null) {
           if (result.success) { successful.add(profile); }
@@ -423,7 +425,7 @@ class _HomeShellState extends State<HomeShell> {
       final bPing = _results.firstWhere((r) => r.name == b.name).ping;
       return aPing.compareTo(bPing);
     });
-    final finalists = successful.take(20).toList();
+    final finalists = successful.take(16).toList();
     final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
     for (var round = 0; round < 5; round++) {
       await for (final result in SingBox.instance.pingServers(
@@ -533,10 +535,12 @@ class _HomeShellState extends State<HomeShell> {
     if (_profiles.isEmpty) { await _startSearch(); return; }
     setState(() { _busy = true; _scanProgress = 0; _scanTotal = _profiles.length; _results = []; _message = 'Проверяем библиотеку…'; });
     try {
-      await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
-      for (var start = 0; start < _profiles.length; start += 64) {
-        final batch = _profiles.skip(start).take(64).toList();
-        await for (final result in SingBox.instance.pingServers(batch, concurrency: 6, timeout: const Duration(seconds: 6))) {
+      // Load only a small batch into the native core; large profile sets can exhaust
+      // Android memory and terminate the process before Dart can catch an exception.
+      for (var start = 0; start < _profiles.length; start += 16) {
+        final batch = _profiles.skip(start).take(16).toList();
+        await SingBox.instance.connectToServers(batch, waitUntilConnected: false);
+        await for (final result in SingBox.instance.pingServers(batch, concurrency: 2, timeout: const Duration(seconds: 5))) {
           final profile = _firstOrNull(batch.where((p) => p.id == result.serverId));
           if (profile != null) {
             _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
