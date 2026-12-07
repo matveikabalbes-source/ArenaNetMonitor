@@ -32,8 +32,9 @@ class GameEventAnalyzer(private val outputDir: File) {
         busy = true
         val elapsed = SystemClock.elapsedRealtime()
         val wall = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date())
+        val ownedBitmap = bitmap.copy(Bitmap.Config.ARGB_8888, false)
         try {
-            recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            recognizer.process(InputImage.fromBitmap(ownedBitmap, 0))
                 .addOnSuccessListener { result ->
                     val text = result.text.replace("\n", " ").replace("\r", " ").trim()
                     val normalized = text.lowercase(Locale.US)
@@ -48,8 +49,12 @@ class GameEventAnalyzer(private val outputDir: File) {
                         lastEventAt = elapsed
                     }
                 }
-                .addOnCompleteListener { synchronized(this) { busy = false } }
+                .addOnCompleteListener {
+                    ownedBitmap.recycle()
+                    synchronized(this) { busy = false }
+                }
         } catch (_: Exception) {
+            ownedBitmap.recycle()
             busy = false
         }
     }
