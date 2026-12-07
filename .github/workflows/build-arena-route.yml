@@ -1,7 +1,7 @@
 name: Build Arena Route
-run-name: Complete route logic build final v2
+run-name: Arena Route APK build and publish
 permissions:
-  contents: read
+  contents: write
   actions: write
 on:
   workflow_dispatch:
@@ -45,13 +45,13 @@ jobs:
           if gradle.exists():
               s = gradle.read_text().replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
               if "isCoreLibraryDesugaringEnabled" not in s:
-                  s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
+                  s = s.replace("compileOptions {", "compileOptions {\\n        isCoreLibraryDesugaringEnabled = true", 1)
               if "coreLibraryDesugaring(" not in s:
                   dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")'
                   if "dependencies {" in s:
-                      s = s.replace("dependencies {", "dependencies {\n    " + dep, 1)
+                      s = s.replace("dependencies {", "dependencies {\\n    " + dep, 1)
                   else:
-                      s += "\n\ndependencies {\n    " + dep + "\n}\n"
+                      s += "\\n\\ndependencies {\\n    " + dep + "\\n}\\n"
               gradle.write_text(s)
           PY
       - name: Resolve dependencies
@@ -63,12 +63,25 @@ jobs:
       - name: Build debug APK
         working-directory: /tmp/arena_route
         run: flutter build apk --debug --target-platform android-arm64
+      - name: Publish APK as a persistent GitHub Release asset
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: arena-route-latest
+          name: Arena Route — latest APK
+          body: Автоматическая debug-сборка Arena Route для Android ARM64. Файл обновляется при каждой успешной сборке.
+          target_commitish: arena-route-clean
+          prerelease: true
+          make_latest: false
+          files: /tmp/arena_route/build/app/outputs/flutter-apk/app-debug.apk
+          fail_on_unmatched_files: true
+          overwrite_files: true
       - uses: actions/upload-artifact@v4
         with:
           name: Arena-Route-debug
           path: /tmp/arena_route/build/app/outputs/flutter-apk/app-debug.apk
           if-no-files-found: error
-      - name: Keep only the 5 newest Arena Route APKs
+          retention-days: 14
+      - name: Keep only the 5 newest Arena Route APK artifacts
         uses: actions/github-script@v7
         with:
           script: |
