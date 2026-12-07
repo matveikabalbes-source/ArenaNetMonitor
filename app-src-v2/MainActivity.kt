@@ -328,15 +328,6 @@ class MainActivity : Activity() {
             catch (e: Exception) { Toast.makeText(this, "Ошибка сохранения: ${e.message}", Toast.LENGTH_LONG).show() }
             return
         }
-        if (requestCode == exportRequest && resultCode == RESULT_OK && data?.data != null) {
-            try {
-                contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingExportText.toByteArray(Charsets.UTF_8)) }
-                Toast.makeText(this, "Отчёт сохранён", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(this, "Не удалось сохранить отчёт: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-            return
-        }
         if (requestCode == captureRequest && resultCode == RESULT_OK && data != null) {
             val i = Intent(this, CaptureService::class.java).apply {
                 action = CaptureService.ACTION_START
