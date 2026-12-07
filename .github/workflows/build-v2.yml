@@ -43,12 +43,12 @@ jobs:
           for perm in perms:
             tag = f'<uses-permission android:name="{perm}" />'
             if perm not in s:
-              s = s.replace("<application", f"    {tag}\\n    <application", 1)
+              s = s.replace("<application", f"    {tag}\n    <application", 1)
           if "<queries>" not in s:
-            s = s.replace("<application", '    <queries>\\n        <package android:name="com.proximabeta.mf.uamo" />\\n    </queries>\\n    <application', 1)
+            s = s.replace("<application", '    <queries>\n        <package android:name="com.proximabeta.mf.uamo" />\n    </queries>\n    <application', 1)
           s = re.sub(r'android:label="[^"]*"', 'android:label="Arena Net Monitor 2"', s, count=1)
           if 'android:name=".CaptureService"' not in s:
-            s = s.replace("</application>", '        <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />\\n    </application>')
+            s = s.replace("</application>", '        <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />\n    </application>')
           if 'android:name=".MonitorService"' in s:
             s = re.sub(r'(<service[^>]*android:name="[^"]*MonitorService"[^>]*)(/?>)',
                        lambda m: m.group(1) + ' android:foregroundServiceType="dataSync"' + m.group(2)
@@ -76,6 +76,9 @@ jobs:
                   targetCompatibility = JavaVersion.VERSION_17
               }
               kotlinOptions { jvmTarget = "17" }
+          }
+          dependencies {
+              implementation("com.google.mlkit:text-recognition:16.0.1")
           }
           EOF
       - uses: gradle/actions/setup-gradle@v4
