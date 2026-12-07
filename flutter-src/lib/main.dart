@@ -118,7 +118,9 @@ class _HomeShellState extends State<HomeShell> {
       await _notifier.initialize(const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
       await _notifier.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
       await SingBox.instance.requestNotificationPermission();
-      await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true));
+      await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true, startOnBoot: true, allowBypass: false));
+      // Only the app's small control-plane requests bypass the tunnel so it can discover a replacement when all VPN nodes fail.
+      await SingBox.instance.addAppToBypass('com.arena.routevpn');
       _profiles = await SingBox.instance.getServerConfigs();
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }
       if (_profiles.isEmpty) { await _startSearch(); }
