@@ -1,5 +1,5 @@
 name: Build Arena Route
-run-name: Clean rebuild v1
+run-name: Complete route logic build
 permissions:
   contents: read
   actions: write
