@@ -385,7 +385,7 @@ class _HomeShellState extends State<HomeShell> {
         int.parse(endpointCandidate.substring(i + 1)), peerKey, v4, v6, reserved, 'WARP-${index.toString().padLeft(3, '0')}'));
     }
     if (mounted) setState(() { _message = 'Найдено ${links.length} кандидатов. Добавляем в библиотеку…'; _scanTotal = links.length; });
-    final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
+    await SingBox.instance.importServerConfigs(links.join('\n'));
     _profiles = await SingBox.instance.getServerConfigs();
     _lastCandidateCount = _candidateCount;
     final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-')).toList();
