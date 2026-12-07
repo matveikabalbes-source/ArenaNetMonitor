@@ -3,6 +3,8 @@ package com.example.arenanetmonitor2
 import android.app.Activity
 import android.app.AppOpsManager
 import android.content.Context
+import android.content.ClipboardManager
+import android.content.ClipData
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -23,6 +25,9 @@ import java.io.File
 
 class MainActivity : Activity() {
     private val captureRequest = 701
+    private val exportRequest = 702
+    private var latestRawReport = "Отчёт ещё не сформирован."
+    private var pendingExportText = ""
     private val gamePackage = "com.proximabeta.mf.uamo"
     private lateinit var gameStatus: TextView
     private val uiHandler = Handler(Looper.getMainLooper())
@@ -32,6 +37,8 @@ class MainActivity : Activity() {
     private lateinit var monitorPage: ScrollView
     private lateinit var reportPage: ScrollView
     private lateinit var reportText: TextView
+    private lateinit var technicalPage: ScrollView
+    private lateinit var technicalText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,18 +146,33 @@ class MainActivity : Activity() {
         reportContent.addView(Button(this).apply { text = "Обновить понятный разбор"; setOnClickListener { refreshReport() } })
         reportContent.addView(reportText)
         reportPage.addView(reportContent)
+        technicalText = TextView(this).apply { textSize = 12f; setTextIsSelectable(true); setPadding(dp(12), dp(12), dp(12), dp(20)) }
+        technicalPage = ScrollView(this)
+        val technicalContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        technicalContent.addView(Button(this).apply { text = "Обновить технические данные"; setOnClickListener { refreshTechnicalReport() } })
+        technicalContent.addView(Button(this).apply { text = "Скопировать все данные"; setOnClickListener { copyTechnicalReport() } })
+        technicalContent.addView(Button(this).apply { text = "Сохранить полный отчёт файлом"; setOnClickListener { saveTechnicalReport() } })
+        technicalContent.addView(Button(this).apply { text = "Отправить ChatGPT на анализ"; setOnClickListener { shareTechnicalReport() } })
+        technicalContent.addView(technicalText)
+        technicalPage.addView(technicalContent)
         val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         tabs.addView(Button(this@MainActivity).apply {
             text = "Монитор"
-            setOnClickListener { monitorPage.visibility = android.view.View.VISIBLE; reportPage.visibility = android.view.View.GONE }
+            setOnClickListener { monitorPage.visibility = android.view.View.VISIBLE; reportPage.visibility = android.view.View.GONE; technicalPage.visibility = android.view.View.GONE }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         tabs.addView(Button(this@MainActivity).apply {
             text = "Разбор игры"
-            setOnClickListener { monitorPage.visibility = android.view.View.GONE; reportPage.visibility = android.view.View.VISIBLE; refreshReport() }
+            setOnClickListener { monitorPage.visibility = android.view.View.GONE; reportPage.visibility = android.view.View.VISIBLE; technicalPage.visibility = android.view.View.GONE; refreshReport() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        tabs.addView(Button(this@MainActivity).apply {
+            text = "Для ChatGPT"
+            setOnClickListener { monitorPage.visibility = android.view.View.GONE; reportPage.visibility = android.view.View.GONE; technicalPage.visibility = android.view.View.VISIBLE; refreshTechnicalReport() }
         }, LinearLayout.LayoutParams(0, dp(48), 1f))
         root.addView(tabs)
         root.addView(monitorPage, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(reportPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(technicalPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        technicalPage.visibility = android.view.View.GONE
         reportPage.visibility = android.view.View.GONE
         setContentView(root)
         updateGameIndicator()
@@ -236,6 +258,42 @@ class MainActivity : Activity() {
         }
         startActivity(Intent.createChooser(send, "Отправить технический отчёт"))
     }
+    private fun refreshTechnicalReport() {
+        val base = getExternalFilesDir(null)
+        val reports = File(base, "reports")
+        val report = reports.listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
+        val events = File(base, "events").listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
+        val captures = File(base, "captures").listFiles()?.count { it.extension.equals("jpg", true) } ?: 0
+        val raw = if (report == null) "Сетевой CSV не найден." else try { report.readText() } catch (e: Exception) { "Ошибка чтения: ${e.message}" }
+        val eventRaw = if (events == null) "Файл событий ещё не создан." else try { events.readText() } catch (e: Exception) { "Ошибка чтения: ${e.message}" }
+        latestRawReport = "ARENA NET MONITOR 2 — FULL TECHNICAL EXPORT\nСетевой файл: ${report?.name ?: "нет"}\nФайл игровых событий: ${events?.name ?: "нет"}\nСохранено кадров: $captures\n\nВАЖНО: контрольные DNS/TCP замеры не равны игровому ping и не доказывают потерю игровых пакетов. OCR описывает только видимые признаки интерфейса; он не подтверждает серверную регистрацию урона.\n\n=== NETWORK CSV ===\n$raw\n=== GAME EVENTS CSV ===\n$eventRaw\n=== END ==="
+        technicalText.text = latestRawReport
+    }
+    private fun copyTechnicalReport() {
+        refreshTechnicalReport()
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Arena Net Monitor 2 report", latestRawReport))
+        Toast.makeText(this, "Технический отчёт скопирован", Toast.LENGTH_LONG).show()
+    }
+    private fun saveTechnicalReport() {
+        refreshTechnicalReport()
+        pendingExportText = latestRawReport
+        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "text/plain"
+            putExtra(Intent.EXTRA_TITLE, "ArenaNetMonitor_full_report.txt")
+        }
+        startActivityForResult(intent, exportRequest)
+    }
+    private fun shareTechnicalReport() {
+        refreshTechnicalReport()
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Arena Net Monitor 2 — полный отчёт")
+            putExtra(Intent.EXTRA_TEXT, latestRawReport)
+        }
+        startActivity(Intent.createChooser(send, "Отправить технический отчёт"))
+    }
+
     private fun refreshReport() {
         val dir = File(getExternalFilesDir(null), "reports")
         val report = dir.listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
@@ -259,6 +317,11 @@ class MainActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == exportRequest && resultCode == RESULT_OK && data?.data != null) {
+            try { contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingExportText.toByteArray(Charsets.UTF_8)) }; Toast.makeText(this, "Отчёт сохранён", Toast.LENGTH_LONG).show() }
+            catch (e: Exception) { Toast.makeText(this, "Ошибка сохранения: ${e.message}", Toast.LENGTH_LONG).show() }
+            return
+        }
         if (requestCode == exportRequest && resultCode == RESULT_OK && data?.data != null) {
             try {
                 contentResolver.openOutputStream(data.data!!)?.use { it.write(pendingExportText.toByteArray(Charsets.UTF_8)) }
