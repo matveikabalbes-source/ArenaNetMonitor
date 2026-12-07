@@ -83,6 +83,15 @@ class MainActivity : Activity() {
             }
         })
         content.addView(Button(this).apply {
+            text = "ПОСМОТРЕТЬ ПОСЛЕДНИЙ ОТЧЁТ"
+            textSize = 16f
+            setOnClickListener {
+                refreshReport()
+                monitorPage.visibility = android.view.View.GONE
+                reportPage.visibility = android.view.View.VISIBLE
+            }
+        })
+        content.addView(Button(this).apply {
             text = "Остановить диагностику"
             setOnClickListener {
                 startService(Intent(this@MainActivity, MonitorService::class.java).setAction(MonitorService.ACTION_STOP))
