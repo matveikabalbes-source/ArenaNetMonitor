@@ -87,6 +87,23 @@ class _DashboardState extends State<Dashboard> {
   bool _scanning = false;
   bool get _isPinned => _pinnedProfileId != null;
 
+  List<SingBoxServerConfig> get _sortedProfiles {
+    final items = [..._profiles];
+    items.sort((a, b) {
+      final ar = _probeResults[a.id];
+      final br = _probeResults[b.id];
+      if (a.id == 'arena-direct-baseline') return -1;
+      if (b.id == 'arena-direct-baseline') return 1;
+      if (ar?.success == true && br?.success != true) return -1;
+      if (br?.success == true && ar?.success != true) return 1;
+      if (ar?.success == true && br?.success == true) return ar!.ping.compareTo(br!.ping);
+      if (ar != null && br == null) return -1;
+      if (br != null && ar == null) return 1;
+      return a.name.compareTo(b.name);
+    });
+    return items;
+  }
+
   bool get _connected => _status == SingBoxConnectionStatus.connected;
   bool _gameTrafficCaptured = false;
   bool get _gameSeen => _gameTrafficCaptured;
@@ -404,6 +421,11 @@ class _DashboardState extends State<Dashboard> {
       'Game package: $_gamePackage',
       'Game connections currently visible: ${_gameConnections.length}',
       'Game traffic totals observed: upload=$_sentBytes bytes; download=$_receivedBytes bytes',
+      'Game ping baseline entered by user: ${_baselineGamePing ?? 'not set'} ms',
+      'Pinned profile: ${_pinnedProfileId ?? 'none'}',
+      'Precheck results (proxy URL test, NOT game ping):',
+      _probeResults.entries.map((e) => '${e.key}: ${e.value.success ? '${e.value.ping} ms' : 'FAILED ${e.value.errorMessage ?? ''}'}').join('\\n'),
+      'Observed unique game destinations: ${_observedDestinations.length}',
       'VPN interface totals: upload=${_stats?.uploadTotal ?? 0}; download=${_stats?.downloadTotal ?? 0}',
       'OBSERVED GAME DESTINATIONS:',
       _observedDestinations.isEmpty
@@ -586,7 +608,7 @@ class _DashboardState extends State<Dashboard> {
           ),
         ]),
         if (_profiles.isEmpty) const Text('Добавь свои VPN-ссылки через кнопку +', style: TextStyle(color: Colors.white54)),
-        ..._profiles.map((p) => ListTile(
+        ..._sortedProfiles.map((p) => ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(p.id == _selectedProfileId ? Icons.radio_button_checked : Icons.radio_button_off, color: p.id == _selectedProfileId ? _orange : Colors.white38),
           title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
