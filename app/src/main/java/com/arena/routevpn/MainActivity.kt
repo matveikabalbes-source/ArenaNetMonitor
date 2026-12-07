@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.net.VpnService
 import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -97,11 +98,11 @@ class MainActivity : Activity() {
         root.addView(import, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(16) })
 
         val admin = Button(this).apply {
-            text = "ПАНЕЛЬ АДМИНИСТРАТОРА"
+            text = "НАСТРОИТЬ ALWAYS-ON VPN"
             isAllCaps = false
             setTextColor(muted)
             setBackgroundTintList(android.content.res.ColorStateList.valueOf(panel))
-            setOnClickListener { Toast.makeText(this@MainActivity, "Админ-панель ещё в разработке", Toast.LENGTH_SHORT).show() }
+            setOnClickListener {\n                try { startActivity(Intent(Settings.ACTION_VPN_SETTINGS)) }\n                catch (_: Exception) { Toast.makeText(this@MainActivity, "Открой настройки Android → VPN", Toast.LENGTH_LONG).show() }\n            }
         }
         root.addView(admin, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(10) })
         root.addView(View(this), LinearLayout.LayoutParams(1, 0, 1f))
