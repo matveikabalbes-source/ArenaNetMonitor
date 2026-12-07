@@ -67,6 +67,7 @@ class _HomeShellState extends State<HomeShell> {
   final _subscriptionController = TextEditingController();
   StreamSubscription<SingBoxConnectionStatus>? _statusSub;
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
+  Timer? _searchTimer;
   int _tab = 0;
   bool _busy = false;
   bool _initialized = false;
@@ -88,6 +89,10 @@ class _HomeShellState extends State<HomeShell> {
     _statsSub = SingBox.instance.watchConnectionStats().listen((value) {
       if (mounted) setState(() => _stats = value);
     });
+    _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
+      if (!mounted || _busy || _searching) return;
+      if (_connected) { _checkActiveRoute(); } else { _startSearch(); }
+    });
     _load();
   }
 
@@ -98,7 +103,7 @@ class _HomeShellState extends State<HomeShell> {
       await SingBox.instance.requestNotificationPermission();
       await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true));
       _profiles = await SingBox.instance.getServerConfigs();
-      if (mounted) setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — можно начать поиск' : 'Библиотека: ${_profiles.length} туннелей'; });
+      if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }\n      if (_profiles.isEmpty) { await _startSearch(); }
     } catch (e) {
       if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
     }
@@ -146,7 +151,7 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _startSearch() async {
+  Future<void> _checkActiveRoute() async {\n    try {\n      final result = await SingBox.instance.pingCurrentServer(timeout: const Duration(seconds: 12));\n      if (!result.success) {\n        await SingBox.instance.disconnect();\n        await _startSearch();\n      }\n    } catch (_) {\n      try { await SingBox.instance.disconnect(); } catch (_) {}\n      await _startSearch();\n    }\n  }\n\n  Future<void> _startSearch() async {
     if (_searching) return;
     setState(() { _searching = true; _message = 'Ищем бесплатные WARP-маршруты Cloudflare…'; });
     try {
@@ -341,7 +346,7 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _admin() async {
     final navigator = Navigator.of(context);
-    final saved = await _secure.read(key: 'admin_password');
+    final saved = await _secure.read(key: 'admin_password');\n    if (!mounted) return;
     final controller = TextEditingController();
     final firstTime = saved == null;
     final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
