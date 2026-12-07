@@ -29,6 +29,8 @@ jobs:
           manifest = Path("/tmp/arena_route_vpn/android/app/src/main/AndroidManifest.xml")
           s = manifest.read_text()
           s = s.replace('android:label="routevpn"', 'android:label="Arena Route VPN"')
+          if "<queries>" not in s:
+              s = s.replace("<application", '<queries><package android:name="com.proximabeta.mf.uamo" /></queries><application', 1)
           manifest.write_text(s)
           icon_source = Path("flutter-src/android-res/drawable/ic_vpn.xml")
           icon_target = Path("/tmp/arena_route_vpn/android/app/src/main/res/drawable")
