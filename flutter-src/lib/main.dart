@@ -380,7 +380,9 @@ class _HomeShellState extends State<HomeShell> {
     final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
     _profiles = await SingBox.instance.getServerConfigs();
     if (imported.isEmpty) throw Exception('Движок не принял конфигурации WARP');
-    if (mounted) { setState(() { _message = 'Проверяем ${imported.length} туннелей…'; _scanProgress = 0; _results = []; }); }
+    await SingBox.instance.connectToServers(imported);
+    _blockModeActive = false;
+    if (mounted) { setState(() { _message = 'Проверяем ${imported.length} туннелей через активную URL-test группу…'; _scanProgress = 0; _results = []; }); }
     final byId = {for (final p in imported) p.id: p};
     final successful = <SingBoxServerConfig>[];
     for (var start = 0; start < imported.length; start += 64) {
