@@ -34,7 +34,7 @@ class MainActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(24, 18, 24, 24)
+            setPadding(20, 12, 20, 18)
             setBackgroundColor(Color.rgb(3, 12, 24))
         }
         val title = TextView(this).apply {
@@ -52,12 +52,13 @@ class MainActivity : Activity() {
             setTextColor(Color.rgb(91, 157, 190))
         }
         avatar = HologramButlerView(this)
+        avatar.setBackgroundColor(Color.rgb(3, 12, 24))
         status = TextView(this).apply {
             text = "Готов к запуску"
-            textSize = 15f
+            textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(177, 232, 255))
-            setPadding(0, 8, 0, 14)
+            setPadding(4, 8, 4, 12)
         }
         val start = Button(this).apply {
             text = "АКТИВИРОВАТЬ ДЖАРВИС"
@@ -92,6 +93,16 @@ class MainActivity : Activity() {
         if (receiverRegistered) unregisterReceiver(speechReceiver)
         receiverRegistered = false
         super.onStop()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::avatar.isInitialized) avatar.onResume()
+    }
+
+    override fun onPause() {
+        if (::avatar.isInitialized) avatar.onPause()
+        super.onPause()
     }
 
     private fun requestAndStart() {
