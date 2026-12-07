@@ -559,71 +559,125 @@ class _HomeShellState extends State<HomeShell> {
     final port = split > 0 ? int.tryParse(endpoint.substring(split + 1)) ?? 2408 : 2408;
 
     if (_manualStop) return;
-    final existingIds = (await SingBox.instance.getServerConfigs()).map((p) => p.id).toSet();
-    final links = <String>[];
-    links.add(_warpLink(privateKey, host, port, peerKey, v4, v6, reserved, 'WARP-default'));
-    final candidates = _candidateEndpoints();
-    var index = 0;
-    for (final endpointCandidate in candidates) {
-      index++;
-      final i = endpointCandidate.lastIndexOf(':');
-      links.add(_warpLink(privateKey, endpointCandidate.substring(0, i),
-        int.parse(endpointCandidate.substring(i + 1)), peerKey, v4, v6, reserved, 'WARP-${index.toString().padLeft(3, '0')}'));
+    final candidates = await _candidateEndpoints();
+    final selectedEndpoints = <String>[];
+    final defaultEndpoint = '$host:$port';
+    selectedEndpoints.add(defaultEndpoint);
+    selectedEndpoints.addAll(candidates.where((value) => value != defaultEndpoint));
+    _recordEvent('SEARCH_CANDIDATES_SELECTED count=${selectedEndpoints.length} freshOrOldestFirst=true pool=${75 * 13}');
+
+    final existing = await SingBox.instance.getServerConfigs();
+    final existingWarpByEndpoint = <String, SingBoxServerConfig>{
+      for (final profile in existing.where((p) => p.name.startsWith('WARP-')))
+        '${profile.server}:${profile.port}': profile,
+    };
+    final linksToImport = <String>[];
+    for (var i = 0; i < selectedEndpoints.length; i++) {
+      final value = selectedEndpoints[i];
+      final splitAt = value.lastIndexOf(':');
+      final candidateHost = value.substring(0, splitAt);
+      final candidatePort = int.parse(value.substring(splitAt + 1));
+      final name = i == 0 ? 'WARP-default' : 'WARP-${i.toString().padLeft(3, '0')}';
+      if (!existingWarpByEndpoint.containsKey(value)) {
+        linksToImport.add(_warpLink(privateKey, candidateHost, candidatePort, peerKey, v4, v6, reserved, name));
+      }
     }
-    _recordEvent('Cloudflare WARP candidates created: ${links.length}');
-    if (mounted) setState(() { _message = 'Найдено ${links.length} кандидатов. Добавляем в библиотеку…'; _scanTotal = links.length; });
+    _recordEvent('SEARCH_IMPORT new_profiles=${linksToImport.length} reused_profiles=${selectedEndpoints.length - linksToImport.length}');
+    if (mounted) setState(() {
+      _message = 'Подготовлено ${selectedEndpoints.length} уникальных адресов. Новых профилей: ${linksToImport.length}';
+      _scanProgress = 0;
+      _scanTotal = selectedEndpoints.length;
+      _results = [];
+      _lastRunSucceeded = 0;
+      _lastRunFailed = 0;
+    });
     if (_manualStop) return;
-    await SingBox.instance.importServerConfigs(links.join('\n'));
+    if (linksToImport.isNotEmpty) {
+      await SingBox.instance.importServerConfigs(linksToImport.join('\n'));
+    }
     if (_manualStop) return;
     _profiles = await SingBox.instance.getServerConfigs();
     _lastCandidateCount = _candidateCount;
-    // Scan only profiles created by this run, not stale WARP entries from older scans.
-    final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-') && !existingIds.contains(profile.id)).toList();
-    if (warpProfiles.isEmpty) throw Exception('В библиотеке нет распознанных WARP-профилей');
-    _blockModeActive = false;
-    if (mounted) { setState(() { _scanTotal = warpProfiles.length; _message = 'Проверяем ${warpProfiles.length} новых кандидатов без включения системного VPN…'; _scanProgress = 0; _results = []; }); }
+
+    final profilesByEndpoint = <String, SingBoxServerConfig>{
+      for (final profile in _profiles.where((p) => p.name.startsWith('WARP-')))
+        '${profile.server}:${profile.port}': profile,
+    };
+    final warpProfiles = <SingBoxServerConfig>[];
+    for (final value in selectedEndpoints) {
+      final profile = profilesByEndpoint[value] ?? existingWarpByEndpoint[value];
+      if (profile != null) warpProfiles.add(profile);
+    }
+    if (warpProfiles.isEmpty) throw Exception('Не удалось сопоставить адреса с профилями WARP');
+    if (mounted) setState(() {
+      _scanTotal = warpProfiles.length;
+      _message = 'Проверяем ${warpProfiles.length} адресов без включения системного VPN…';
+    });
+    _recordEvent('SEARCH_STARTED total=${warpProfiles.length} concurrency=2 batch=16 tunnel=OFF');
     final byId = {for (final p in warpProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
-    // Never load hundreds of WireGuard outbounds into libbox at once.
-    // Reconfigure and probe at most 16 profiles per batch to limit native memory pressure.
+    var persistedSinceLast = 0;
     for (var start = 0; start < warpProfiles.length; start += 16) {
       if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
       final batch = warpProfiles.skip(start).take(16).toList();
-      // While disconnected, pingServers() uses a temporary core without Android TUN.
-      // This tests the candidates without hijacking the user's normal internet traffic.
-      await for (final result in SingBox.instance.pingServers(batch, concurrency: 2, timeout: const Duration(seconds: 5))) {
+      await for (final result in SingBox.instance.pingServers(
+        batch, concurrency: 2, timeout: const Duration(seconds: 5),
+      )) {
         if (_manualStop) break;
         final profile = byId[result.serverId];
-        if (profile != null) {
-          if (result.success) { successful.add(profile); }
-          if (mounted) setState(() {
-            _scanProgress++;
-            _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
-            _results.sort((a,b) {
-              if (a.success != b.success) return a.success ? -1 : 1;
-              return a.ping.compareTo(b.ping);
-            });
+        if (profile == null) continue;
+        final endpointKey = '${profile.server}:${profile.port}';
+        _endpointHistory[endpointKey] = DateTime.now().millisecondsSinceEpoch;
+        if (result.success) {
+          successful.add(profile);
+          _recordEvent('PROBE_OK endpoint=$endpointKey protocol=${profile.protocol} rtt=${result.ping}ms method=${result.method.name} url=${result.url}');
+        } else {
+          _recordEvent('PROBE_FAIL endpoint=$endpointKey protocol=${profile.protocol} error=${result.errorMessage ?? 'no response'}');
+        }
+        if (mounted) setState(() {
+          _scanProgress++;
+          _results.add(RouteResult(
+            profile.name, result.ping, result.success,
+            result.errorMessage ?? (result.success ? '' : 'Нет ответа от контрольного узла'),
+            profileId: profile.id, server: profile.server, port: profile.port,
+            protocol: profile.protocol, attempts: 1, failures: result.success ? 0 : 1,
+            lossPercent: result.success ? 0 : 100,
+            checkedAt: DateTime.now(),
+          ));
+          _results.sort((x, y) {
+            if (x.success != y.success) return x.success ? -1 : 1;
+            return x.ping.compareTo(y.ping);
           });
+        });
+        persistedSinceLast++;
+        if (persistedSinceLast >= 10) {
+          persistedSinceLast = 0;
+          await _persistDiagnostics();
         }
       }
     }
     if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
+    _lastRunSucceeded = successful.length;
+    _lastRunFailed = warpProfiles.length - successful.length;
+    await _persistDiagnostics();
     if (successful.isEmpty) {
-      _recordEvent('Search complete: no WARP candidates responded');
-      if (mounted) setState(() { _searching = false; _bestProfiles = []; _message = 'Рабочих узлов не найдено. VPN выключен, обычный интернет не затронут.'; });
+      _recordEvent('SEARCH_COMPLETED checked=$_scanProgress success=0 failed=$_lastRunFailed');
+      if (mounted) setState(() {
+        _searching = false;
+        _bestProfiles = [];
+        _message = 'Рабочих узлов не найдено. VPN выключен, обычный интернет не затронут.';
+      });
       return;
     }
 
-    // Re-test the 20 fastest candidates five times. This is probe failure rate,
-    // not a claim about Arena Breakout's actual UDP packet loss.
-    successful.sort((a, b) {
-      final aPing = _results.firstWhere((r) => r.name == a.name).ping;
-      final bPing = _results.firstWhere((r) => r.name == b.name).ping;
-      return aPing.compareTo(bPing);
+    successful.sort((x, y) {
+      final px = _results.firstWhere((r) => r.profileId == x.id).ping;
+      final py = _results.firstWhere((r) => r.profileId == y.id).ping;
+      return px.compareTo(py);
     });
     final finalists = successful.take(16).toList();
-    _bestProfiles = finalists;
     final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
+    _recordEvent('FINALISTS_RECHECK count=${finalists.length} rounds=5');
     for (var round = 0; round < 5; round++) {
       if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
       await for (final result in SingBox.instance.pingServers(
@@ -636,28 +690,89 @@ class _HomeShellState extends State<HomeShell> {
     if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
     for (final profile in finalists) {
       final values = samples[profile.id] ?? <int>[];
-      final average = values.isEmpty ? 999999 : (values.reduce((a, b) => a + b) / values.length).round();
+      final average = values.isEmpty ? -1 : (values.reduce((x, y) => x + y) / values.length).round();
       final jitter = _averageJitter(values);
-      final loss = ((5 - values.length).clamp(0, 5) * 20).toDouble();
-      final oldIndex = _results.indexWhere((r) => r.name == profile.name);
+      final failures = 5 - values.length;
+      final loss = failures * 20.0;
+      final oldIndex = _results.indexWhere((r) => r.profileId == profile.id);
       if (oldIndex >= 0) {
-        _results[oldIndex] = RouteResult(profile.name, average, values.length >= 3,
-          values.length >= 3 ? '' : 'Пробные запросы нестабильны',
-          jitterMs: jitter, lossPercent: loss);
+        _results[oldIndex] = RouteResult(
+          profile.name, average, values.length >= 3,
+          values.length >= 3 ? '' : 'Повторная проверка нестабильна',
+          profileId: profile.id, server: profile.server, port: profile.port,
+          protocol: profile.protocol, jitterMs: jitter, lossPercent: loss,
+          attempts: 5, failures: failures, checkedAt: DateTime.now(),
+        );
+        _recordEvent('FINALIST_RESULT endpoint=${profile.server}:${profile.port} replies=${values.length}/5 avg=${average}ms jitter=${jitter}ms control_probe_failures=$failures/5');
       }
     }
-    _results.sort((a, b) {
-      if (a.success != b.success) return a.success ? -1 : 1;
-      if (a.lossPercent != b.lossPercent) return a.lossPercent.compareTo(b.lossPercent);
-      if (a.ping != b.ping) return a.ping.compareTo(b.ping);
-      return a.jitterMs.compareTo(b.jitterMs);
+    _results.sort((x, y) {
+      if (x.success != y.success) return x.success ? -1 : 1;
+      if (x.lossPercent != y.lossPercent) return x.lossPercent.compareTo(y.lossPercent);
+      if (x.ping != y.ping) return x.ping.compareTo(y.ping);
+      return x.jitterMs.compareTo(y.jitterMs);
     });
     _profiles = await SingBox.instance.getServerConfigs();
-    _bestProfiles = finalists;
-    _recordEvent('Search complete: ${_scanProgress} checked; ${successful.length} successful');
-    if (mounted) setState(() => _message = 'Проверенные маршруты добавлены в автоматический выбор');
+    final profileById = {for (final p in _profiles) p.id: p};
+    _bestProfiles = _results.where((r) => r.success && r.profileId.isNotEmpty)
+        .take(16).map((r) => profileById[r.profileId])
+        .whereType<SingBoxServerConfig>().toList();
+    _recordEvent('SEARCH_COMPLETED checked=$_scanProgress success=$_lastRunSucceeded failed=$_lastRunFailed finalists=${_bestProfiles.length}');
+    await _persistDiagnostics();
+    if (mounted) setState(() => _message = 'Проверка завершена. Отобрано ${_bestProfiles.length} стабильных маршрутов.');
   }
 
+  int _averageJitter(List<int> values) {
+    if (values.length < 2) return -1;
+    var total = 0;
+    for (var i = 1; i < values.length; i++) { total += (values[i] - values[i - 1]).abs(); }
+    return (total / (values.length - 1)).round();
+  }
+
+  String _cidr(String value, int bits) {
+    if (value.isEmpty) return '';
+    return value.contains('/') ? value : '$value/$bits';
+  }
+
+  String _warpLink(String priv, String host, int port, String peer, String v4, String v6, List<int> reserved, String name) {
+    final addresses = [v4, if (v6.isNotEmpty) v6].join(',');
+    final params = <String, String>{
+      'publickey': peer,
+      'address': addresses,
+      'allowedips': '0.0.0.0/0,::/0',
+      'mtu': '1280',
+      'reserved': reserved.join(','),
+      'keepalive': '25',
+    };
+    final query = params.entries.map((entry) =>
+      '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(entry.value)}'
+    ).join('&');
+    return 'wireguard://${Uri.encodeComponent(priv)}@$host:$port?$query#${Uri.encodeComponent(name)}';
+  }
+
+  Future<List<String>> _candidateEndpoints() async {
+    const cidrs = [
+      '162.159.192', '162.159.193', '162.159.195', '188.114.96',
+      '188.114.97', '188.114.98', '188.114.99', '8.6.112',
+      '8.34.70', '8.34.146', '8.35.211', '8.39.125',
+      '8.39.204', '8.39.214', '8.47.69',
+    ];
+    const hosts = [1, 17, 33, 65, 129];
+    const ports = [2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903];
+    final endpoints = <String>[];
+    for (final base in cidrs) {
+      for (final h in hosts) {
+        for (final port in ports) {
+          endpoints.add('$base.$h:$port');
+        }
+      }
+    }
+    endpoints.sort((x, y) =>
+      (_endpointHistory[x] ?? 0).compareTo(_endpointHistory[y] ?? 0));
+    final chosen = endpoints.take(_candidateCount).toList();
+    _recordEvent('ENDPOINT_POOL total=${endpoints.length} never_or_oldest_first=${chosen.length}');
+    return chosen;
+  }
   int _averageJitter(List<int> values) {
     if (values.length < 2) return 999999;
     var total = 0;
