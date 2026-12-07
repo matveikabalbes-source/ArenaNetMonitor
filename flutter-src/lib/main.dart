@@ -139,8 +139,9 @@ class _HomeShellState extends State<HomeShell> {
   String _lastGameSignature = '';
 
   String _redact(String value) => value
-      .replaceAll(RegExp(r'(private[_-]?key|public[_-]?key|password|token|client[_-]?id|secret)\s*[:=]\s*[^,\s]+', caseSensitive: false), r'$1=[REDACTED]')
-      .replaceAll(RegExp(r'(wireguard://)[^@]+@', caseSensitive: false), r'$1[REDACTED]@');
+      .replaceAll(RegExp(r'(private[_-]?key|public[_-]?key|password|token|client[_-]?id|secret|uuid|authorization|api[_-]?key|access[_-]?key|refresh[_-]?token|bearer)\s*[:=]\s*[^,\s]+', caseSensitive: false), r'$1=[REDACTED]')
+      .replaceAll(RegExp(r'([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@', caseSensitive: false), r'$1[REDACTED]@')
+      .replaceAll(RegExp(r'(https?://[^?\s]+)\?[^\s]+', caseSensitive: false), r'$1?[QUERY_REDACTED]');
 
   void _recordEvent(String message) {
     _sessionEvents.add('${DateTime.now().toIso8601String()}  ${_redact(message)}');
@@ -180,6 +181,15 @@ class _HomeShellState extends State<HomeShell> {
         _results = decoded.whereType<Map>().map((m) =>
           RouteResult.fromMap(Map<String, dynamic>.from(m))).toList();
       }
+      final scanSummary = await _secure.read(key: 'arena_route_scan_summary');
+      if (scanSummary != null) {
+        final summary = jsonDecode(scanSummary) as Map<String, dynamic>;
+        _scanProgress = (summary['scanProgress'] as num?)?.toInt() ?? 0;
+        _scanTotal = (summary['scanTotal'] as num?)?.toInt() ?? 0;
+        _lastRunSucceeded = (summary['lastRunSucceeded'] as num?)?.toInt() ?? 0;
+        _lastRunFailed = (summary['lastRunFailed'] as num?)?.toInt() ?? 0;
+        _candidateCount = (summary['candidateCount'] as num?)?.toInt() ?? 300;
+      }
       _diagnosticsLoaded = true;
       _recordEvent('Persistent diagnostics restored: ${_results.length} route results, ${_endpointHistory.length} endpoint timestamps');
     } catch (e, st) {
@@ -193,6 +203,13 @@ class _HomeShellState extends State<HomeShell> {
       await _secure.write(key: 'arena_route_events', value: jsonEncode(_sessionEvents));
       await _secure.write(key: 'arena_route_results', value: jsonEncode(_results.map((r) => r.toMap()).toList()));
       await _secure.write(key: 'arena_route_endpoint_history', value: jsonEncode(_endpointHistory));
+      await _secure.write(key: 'arena_route_scan_summary', value: jsonEncode({
+        'scanProgress': _scanProgress,
+        'scanTotal': _scanTotal,
+        'lastRunSucceeded': _lastRunSucceeded,
+        'lastRunFailed': _lastRunFailed,
+        'candidateCount': _candidateCount,
+      }));
     } catch (_) {}
   }
 
