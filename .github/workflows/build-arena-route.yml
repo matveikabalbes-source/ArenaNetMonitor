@@ -45,13 +45,13 @@ jobs:
           if gradle.exists():
               s = gradle.read_text().replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
               if "isCoreLibraryDesugaringEnabled" not in s:
-                  s = s.replace("compileOptions {", "compileOptions {\\n        isCoreLibraryDesugaringEnabled = true", 1)
+                  s = s.replace("compileOptions {", "compileOptions {\n        isCoreLibraryDesugaringEnabled = true", 1)
               if "coreLibraryDesugaring(" not in s:
                   dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")'
                   if "dependencies {" in s:
-                      s = s.replace("dependencies {", "dependencies {\\n    " + dep, 1)
+                      s = s.replace("dependencies {", "dependencies {\n    " + dep, 1)
                   else:
-                      s += "\\n\\ndependencies {\\n    " + dep + "\\n}\\n"
+                      s += "\n\ndependencies {\n    " + dep + "\n}\n"
               gradle.write_text(s)
           PY
       - name: Resolve dependencies
