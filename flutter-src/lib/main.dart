@@ -81,6 +81,7 @@ class _HomeShellState extends State<HomeShell> {
   List<SingBoxServerConfig> _profiles = [];
   List<SingBoxOutboundGroup> _groups = [];
   bool _notifiedRoute = false;
+  bool _manualStop = false;
   List<RouteResult> _results = [];
   int _scanProgress = 0;
   int _scanTotal = 0;
@@ -96,8 +97,8 @@ class _HomeShellState extends State<HomeShell> {
     });
     _groupsSub = SingBox.instance.watchGroups().listen(_handleGroups);
     _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
-      if (!mounted || _busy || _searching) return;
-      if (_connected) { _checkActiveRoute(); } else { _startSearch(); }
+      if (!mounted || _busy || _manualStop) return;
+      if (_connected) { _checkActiveRoute(); } else { _startSearch(force: true); }
     });
     _load();
   }
@@ -110,7 +111,7 @@ class _HomeShellState extends State<HomeShell> {
       await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true));
       _profiles = await SingBox.instance.getServerConfigs();
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }
-      if (_profiles.isEmpty) { await _startSearch(); }
+      if (_profiles.isEmpty) { await _startSearch(); }\n      else if (!_connected) { await SingBox.instance.connectToServers(_profiles); }
     } catch (e) {
       if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
     }
@@ -176,7 +177,9 @@ class _HomeShellState extends State<HomeShell> {
     try {
       if (_connected || _status == SingBoxConnectionStatus.connecting) {
         await SingBox.instance.disconnect();
-        setState(() => _message = 'VPN отключён');
+        _manualStop = true;
+        _notifiedRoute = false;
+        setState(() { _searching = false; _message = 'VPN отключён'; });
       } else {
         _profiles = await SingBox.instance.getServerConfigs();
         if (_profiles.isEmpty) {
@@ -198,27 +201,24 @@ class _HomeShellState extends State<HomeShell> {
       final result = await SingBox.instance.pingCurrentServer(timeout: const Duration(seconds: 12));
       if (!result.success) {
         await SingBox.instance.disconnect();
-        await _startSearch();
+        await _startSearch(force: true);
       }
     } catch (_) {
       try { await SingBox.instance.disconnect(); } catch (_) {}
-      await _startSearch();
+      await _startSearch(force: true);
     }
   }
 
-  Future<void> _startSearch() async {
-    if (_searching) return;
+  Future<void> _startSearch({bool force = false}) async {
+    if (_searching && !force) return;
+    _manualStop = false;
     setState(() { _searching = true; _message = 'Ищем бесплатные WARP-маршруты Cloudflare…'; });
     try {
       await _registerWarpAndScan();
     } catch (e) {
       if (mounted) setState(() => _message = 'Поиск продолжается. Последняя ошибка: $e');
     } finally {
-      if (mounted) setState(() => _searching = false);
-    }
-  }
-
-  Future<void> _registerWarpAndScan() async {
+      if (mounted && _connected && _groups.any((g) => g.items.any((item) => item.urlTestDelay != null && item.urlTestDelay! > 0))) {\n        setState(() => _searching = false);\n      }\n    }\n  }\n\n  Future<void> _registerWarpAndScan() async {
     String privateKey;
     String clientId;
     String endpoint;
