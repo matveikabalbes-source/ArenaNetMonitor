@@ -77,6 +77,7 @@ class _DashboardState extends State<Dashboard> {
   int _receivedBytes = 0;
   final Map<String, List<int>> _connectionTotals = {};
   final List<String> _events = [];
+  final Map<String, Map<String, dynamic>> _observedDestinations = {};
   final Map<String, SingBoxPingResult> _probeResults = {};
   final TextEditingController _baselinePingController = TextEditingController();
   final TextEditingController _candidatePingController = TextEditingController();
@@ -120,6 +121,7 @@ class _DashboardState extends State<Dashboard> {
         await SingBox.instance.removeServerConfig(stale.id);
       }
       _profiles = await SingBox.instance.getServerConfigs();
+      final active = await SingBox.instance.getActiveServerConfig();
       final direct = _profiles.where((p) => p.id == 'arena-direct-baseline').firstOrNull;
       if (direct == null) {
         await SingBox.instance.addServerConfig(SingBoxServerConfig.fromOutbound(
@@ -130,7 +132,8 @@ class _DashboardState extends State<Dashboard> {
         _profiles = await SingBox.instance.getServerConfigs();
       }
       if (mounted) setState(() {
-        _selectedProfileId = 'arena-direct-baseline';
+        _selectedProfileId = active?.id ?? 'arena-direct-baseline';
+        _pinnedProfileId = active != null && active.id != 'arena-direct-baseline' ? active.id : null;
         _message = 'Готово. Сначала снимем исходную сетевую картину.';
       });
     } catch (e) {
@@ -140,9 +143,13 @@ class _DashboardState extends State<Dashboard> {
   }
 
   void _onConnections(List<SingBoxConnection> connections) {
+    // The VPN is configured in selected-app mode for Arena Breakout only.
+    // If Android process attribution is unavailable, TUN connections still
+    // belong to the only proxied app and can be observed safely.
     final game = connections.where((c) =>
       c.processName == _gamePackage ||
-      (c.processName?.contains(_gamePackage) ?? false)
+      (c.processName?.contains(_gamePackage) ?? false) ||
+      (c.processName == null && c.inboundType == 'tun')
     ).toList();
 
     for (final c in game) {
@@ -152,6 +159,18 @@ class _DashboardState extends State<Dashboard> {
       _sentBytes += (up - old[0]).clamp(0, 1 << 60).toInt();
       _receivedBytes += (down - old[1]).clamp(0, 1 << 60).toInt();
       _connectionTotals[c.id] = [up, down];
+      final key = '${c.network}|${c.destination}|${c.domain}';
+      final prior = _observedDestinations[key];
+      _observedDestinations[key] = {
+        'network': c.network,
+        'destination': c.displayDestination,
+        'firstSeen': prior?['firstSeen'] ?? c.createdAt.toIso8601String(),
+        'lastSeen': DateTime.now().toIso8601String(),
+        'upload': c.uploadTotal,
+        'download': c.downloadTotal,
+        'outbound': c.outbound,
+        'process': c.processName ?? 'TUN selected-app',
+      };
     }
     if (_connectionTotals.length > 5000) _connectionTotals.clear();
 
@@ -312,10 +331,13 @@ class _DashboardState extends State<Dashboard> {
       _event('ROUTE_PINNED id=$_pinnedProfileId baseline_ms=$_baselineGamePing candidate_ms=$value');
     } else {
       final previous = _previousProfileId ?? 'arena-direct-baseline';
+      final candidateId = _selectedProfileId;
       final rollback = await SingBox.instance.getServerConfig(previous);
       if (rollback != null) {
+        final savedPrevious = _previousProfileId;
         await _connectProfile(rollback);
-        _event('AUTO_ROLLBACK from=$_selectedProfileId to=$previous baseline_ms=$_baselineGamePing candidate_ms=$value');
+        _previousProfileId = savedPrevious;
+        _event('AUTO_ROLLBACK from=$candidateId to=$previous baseline_ms=$_baselineGamePing candidate_ms=$value');
       }
       if (mounted) setState(() => _message = 'Маршрут не улучшил игровой ping ($value мс). Возвращён предыдущий маршрут.');
     }
@@ -362,7 +384,11 @@ class _DashboardState extends State<Dashboard> {
       'Game connections currently visible: ${_gameConnections.length}',
       'Game traffic totals observed: upload=$_sentBytes bytes; download=$_receivedBytes bytes',
       'VPN interface totals: upload=${_stats?.uploadTotal ?? 0}; download=${_stats?.downloadTotal ?? 0}',
-      'GAME CONNECTIONS:',
+      'OBSERVED GAME DESTINATIONS:',
+      _observedDestinations.isEmpty
+          ? '(no destinations observed yet)'
+          : _observedDestinations.entries.map((e) => '${e.key} | ${e.value}').join('\n'),
+      'CURRENT GAME CONNECTIONS:',
       lines.isEmpty ? '(no game connections detected yet)' : lines,
       'EVENTS:',
       _events.join('\n'),
