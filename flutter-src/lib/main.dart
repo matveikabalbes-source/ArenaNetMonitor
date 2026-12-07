@@ -667,7 +667,7 @@ class _DashboardState extends State<Dashboard> {
         SizedBox(width: double.infinity, child: FilledButton.icon(
           onPressed: _busy || _isPinned ? null : _compareAndPin,
           icon: Icon(_isPinned ? Icons.push_pin : Icons.compare_arrows),
-          label: Text(_isPinned ? 'МАРШРУТ ЗАКРЕПЛЁН' : 'СРАВНИТЬ И ЗАКРЕПИТЬ / ОТКАТИТЬ'),
+          label: Text(_isPinned ? 'ЗАКРЕПЛЕНО' : 'СРАВНИТЬ МАРШРУТ'),
         )),
         if (_isPinned)
           Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _unpin, child: const Text('Снять закрепление'))),
