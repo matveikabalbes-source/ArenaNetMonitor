@@ -229,6 +229,7 @@ class _HomeShellState extends State<HomeShell> {
       'Last scan: $_scanProgress / $_scanTotal | success=$_lastRunSucceeded | failed=$_lastRunFailed',
       'Traffic: download=${_stats?.downloadSpeed ?? 0} B/s, upload=${_stats?.uploadSpeed ?? 0} B/s',
       'GAME CONNECTIONS (${_gameConnections.length}):\n${game.isEmpty ? '(none currently detected)' : game}',
+      'MATCH STATE: not inferred from process/network telemetry; no screen capture or match-state classifier is active.',
       'ROUTE PROBE RESULTS (${_results.length}):\n${routes.isEmpty ? '(none)' : routes}',
       'TECHNICAL EVENTS AND ERRORS:\n${_sessionEvents.isEmpty ? '(none recorded)' : _sessionEvents.join('\n')}',
       'IMPORTANT: RTT and failures are control-probe measurements, NOT Arena Breakout in-game ping or actual game UDP packet loss.',
@@ -1142,11 +1143,15 @@ class _HomeShellState extends State<HomeShell> {
       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
     const SizedBox(height: 18),
     _panelCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('ARENA BREAKOUT', style: TextStyle(color: orange, fontSize: 11, fontWeight: FontWeight.bold)),
+      Row(children: [
+        const Icon(Icons.sports_esports, color: orange, size: 20),
+        const SizedBox(width: 8),
+        const Text('ARENA BREAKOUT', style: TextStyle(color: orange, fontSize: 11, fontWeight: FontWeight.bold)),
+      ]),
       const SizedBox(height: 8),
       Text(_gameConnections.isEmpty
-        ? 'Игровой трафик не обнаружен'
-        : 'Игровых соединений: ${_gameConnections.length} • UDP: ${_gameConnections.where((c) => c.network == 'udp').length}'),
+        ? 'Активные сетевые соединения игры не обнаружены'
+        : 'Игровая сеть активна: ${_gameConnections.length} соединений • UDP: ${_gameConnections.where((c) => c.network == 'udp').length}. Само начало матча этим не подтверждается.'),
       ..._gameConnections.take(3).map((connection) => Padding(
         padding: const EdgeInsets.only(top: 5),
         child: Text('${connection.network.toUpperCase()} • ${connection.displayDestination}',
