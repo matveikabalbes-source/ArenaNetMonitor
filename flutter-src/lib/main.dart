@@ -77,6 +77,14 @@ class _DashboardState extends State<Dashboard> {
   int _receivedBytes = 0;
   final Map<String, List<int>> _connectionTotals = {};
   final List<String> _events = [];
+  final Map<String, SingBoxPingResult> _probeResults = {};
+  final TextEditingController _baselinePingController = TextEditingController();
+  final TextEditingController _candidatePingController = TextEditingController();
+  String? _previousProfileId;
+  String? _pinnedProfileId;
+  int? _baselineGamePing;
+  bool _scanning = false;
+  bool get _isPinned => _pinnedProfileId != null;
 
   bool get _connected => _status == SingBoxConnectionStatus.connected;
   bool get _gameSeen => _gameConnections.isNotEmpty;
@@ -242,11 +250,89 @@ class _DashboardState extends State<Dashboard> {
     }
   }
 
+  Future<void> _scanCandidates() async {
+    if (_busy || _scanning || _isPinned) return;
+    final candidates = _profiles.where((p) => p.id != 'arena-direct-baseline' && p.enabled && !p.isFullConfig).toList();
+    if (candidates.isEmpty) {
+      setState(() => _message = 'Сначала добавь VPN-профили через кнопку +');
+      return;
+    }
+    setState(() { _scanning = true; _message = 'Предварительно проверяем маршруты…'; _probeResults.clear(); });
+    _event('CANDIDATE_SCAN_STARTED count=${candidates.length}');
+    try {
+      final results = await SingBox.instance.pingServers(
+        candidates,
+        method: SingBoxPingMethod.proxyHead,
+        concurrency: 2,
+        timeout: const Duration(seconds: 8),
+      ).toList();
+      for (final result in results) {
+        if (result.serverId != null) _probeResults[result.serverId!] = result;
+        _event('PREFILTER id=${result.serverId} success=${result.success} ms=${result.ping} method=${result.method.name} error=${result.errorMessage ?? ''}');
+      }
+      final successful = results.where((r) => r.success).length;
+      if (mounted) setState(() => _message = 'Предварительная проверка завершена: ответили $successful из ${candidates.length}. Это проверка прокси, не игровой ping.');
+    } catch (e) {
+      _event('CANDIDATE_SCAN_ERROR $e');
+      if (mounted) setState(() => _message = 'Ошибка проверки маршрутов: $e');
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  Future<void> _recordBaselinePing() async {
+    final value = int.tryParse(_baselinePingController.text.trim());
+    if (value == null || value <= 0 || value > 3000) {
+      setState(() => _message = 'Введи исходный ping из игры в миллисекундах.');
+      return;
+    }
+    setState(() { _baselineGamePing = value; _message = 'Исходный игровой ping сохранён: $value мс'; });
+    _event('GAME_PING_BASELINE ms=$value');
+  }
+
+  Future<void> _compareAndPin() async {
+    final value = int.tryParse(_candidatePingController.text.trim());
+    if (value == null || value <= 0 || value > 3000) {
+      setState(() => _message = 'Введи текущий ping из игры в миллисекундах.');
+      return;
+    }
+    if (_baselineGamePing == null) {
+      setState(() => _message = 'Сначала сохрани исходный ping.');
+      return;
+    }
+    if (_selectedProfileId == null || _selectedProfileId == 'arena-direct-baseline') {
+      setState(() => _message = 'Сначала подключи альтернативный маршрут.');
+      return;
+    }
+    if (value < _baselineGamePing!) {
+      setState(() {
+        _pinnedProfileId = _selectedProfileId;
+        _message = 'Маршрут закреплён: игровой ping улучшился с ${_baselineGamePing} до $value мс.';
+      });
+      _event('ROUTE_PINNED id=$_pinnedProfileId baseline_ms=$_baselineGamePing candidate_ms=$value');
+    } else {
+      final previous = _previousProfileId ?? 'arena-direct-baseline';
+      final rollback = await SingBox.instance.getServerConfig(previous);
+      if (rollback != null) {
+        await _connectProfile(rollback);
+        _event('AUTO_ROLLBACK from=$_selectedProfileId to=$previous baseline_ms=$_baselineGamePing candidate_ms=$value');
+      }
+      if (mounted) setState(() => _message = 'Маршрут не улучшил игровой ping ($value мс). Возвращён предыдущий маршрут.');
+    }
+  }
+
+  Future<void> _unpin() async {
+    setState(() { _pinnedProfileId = null; _message = 'Закрепление снято. Можно снова проверять кандидатов.'; });
+    _event('ROUTE_UNPINNED');
+  }
+
   Future<void> _connectProfile(SingBoxServerConfig profile) async {
     if (_busy) return;
+    final previous = _selectedProfileId ?? 'arena-direct-baseline';
     setState(() { _busy = true; _message = 'Подключаем маршрут: ${profile.name}…'; });
     try {
       await SingBox.instance.connectToServer(profile);
+      _previousProfileId = previous == profile.id ? _previousProfileId : previous;
       _selectedProfileId = profile.id;
       _sessionStarted = DateTime.now();
       _sentBytes = 0;
@@ -294,6 +380,8 @@ class _DashboardState extends State<Dashboard> {
     _statusSub?.cancel();
     _statsSub?.cancel();
     _connectionsSub?.cancel();
+    _baselinePingController.dispose();
+    _candidatePingController.dispose();
     super.dispose();
   }
 
@@ -323,6 +411,8 @@ class _DashboardState extends State<Dashboard> {
             _gameCard(),
             const SizedBox(height: 12),
             _routesCard(),
+            const SizedBox(height: 12),
+            _decisionCard(),
             const SizedBox(height: 12),
             Card(
               child: Padding(
@@ -440,19 +530,80 @@ class _DashboardState extends State<Dashboard> {
           Text('${_profiles.length}', style: const TextStyle(color: Colors.white54)),
         ]),
         const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: Text(_scanning ? 'ПРОВЕРЯЕМ…' : 'ПРЕДВАРИТЕЛЬНАЯ ПРОВЕРКА', style: const TextStyle(color: Colors.white54, fontSize: 11))),
+          TextButton.icon(
+            onPressed: _busy || _scanning || _isPinned ? null : _scanCandidates,
+            icon: const Icon(Icons.radar, size: 16),
+            label: const Text('Проверить'),
+          ),
+        ]),
         if (_profiles.isEmpty) const Text('Добавь свои VPN-ссылки через кнопку +', style: TextStyle(color: Colors.white54)),
         ..._profiles.map((p) => ListTile(
           contentPadding: EdgeInsets.zero,
           leading: Icon(p.id == _selectedProfileId ? Icons.radio_button_checked : Icons.radio_button_off, color: p.id == _selectedProfileId ? _orange : Colors.white38),
           title: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${p.protocol} • ${p.server}:${p.port}', maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${p.protocol} • ${p.server}:${p.port}${_probeResults[p.id] == null ? '' : _probeResults[p.id]!.success ? ' • ${_probeResults[p.id]!.ping} ms precheck' : ' • недоступен'}',
+            maxLines: 1, overflow: TextOverflow.ellipsis,
+          ),
           trailing: IconButton(
-            icon: const Icon(Icons.play_arrow),
-            onPressed: _busy || !_gameSeen || p.id == 'arena-direct-baseline' ? null : () => _connectProfile(p),
+            icon: Icon(p.id == _pinnedProfileId ? Icons.push_pin : Icons.play_arrow, color: p.id == _pinnedProfileId ? _orange : null),
+            onPressed: _busy || !_gameSeen || _isPinned || p.id == 'arena-direct-baseline' || _probeResults[p.id]?.success == false ? null : () => _connectProfile(p),
             tooltip: 'Подключить для проверки в игре',
           ),
         )),
         if (!_gameSeen) const Text('Переключение на альтернативный маршрут станет доступно после обнаружения игрового трафика.',
+          style: TextStyle(color: Colors.white38, fontSize: 11)),
+      ]),
+    ),
+  );
+
+  Widget _decisionCard() => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const Text('СРАВНЕНИЕ И ЗАКРЕПЛЕНИЕ', style: TextStyle(color: _orange, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 6),
+        const Text('Введи цифры ping, которые показывает сама Arena Breakout. Проверка маршрутов выше — только предварительная проверка прокси.',
+          style: TextStyle(color: Colors.white54, fontSize: 12)),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _baselinePingController,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            labelText: 'Исходный ping в игре, мс',
+            hintText: 'Например, 98',
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(onPressed: _recordBaselinePing, icon: const Icon(Icons.save)),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Row(children: [
+          Expanded(child: Text('Сохранённый baseline: ${_baselineGamePing == null ? 'не задан' : '$_baselineGamePing мс'}',
+            style: const TextStyle(color: Colors.white70))),
+          TextButton(onPressed: _recordBaselinePing, child: const Text('Сохранить')),
+        ]),
+        const SizedBox(height: 8),
+        TextField(
+          controller: _candidatePingController,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Текущий ping в игре, мс',
+            hintText: 'После подключения кандидата',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(width: double.infinity, child: FilledButton.icon(
+          onPressed: _busy || _isPinned ? null : _compareAndPin,
+          icon: Icon(_isPinned ? Icons.push_pin : Icons.compare_arrows),
+          label: Text(_isPinned ? 'МАРШРУТ ЗАКРЕПЛЁН' : 'СРАВНИТЬ И ЗАКРЕПИТЬ / ОТКАТИТЬ'),
+        )),
+        if (_isPinned)
+          Align(alignment: Alignment.centerRight, child: TextButton(onPressed: _unpin, child: const Text('Снять закрепление'))),
+        const SizedBox(height: 4),
+        const Text('Автоматическое чтение цифры ping из игрового HUD Android не предоставляет само по себе. Здесь сравнивается значение, которое ты вводишь из игры; без него приложение не притворяется, что знает игровой ping.',
           style: TextStyle(color: Colors.white38, fontSize: 11)),
       ]),
     ),
@@ -466,4 +617,6 @@ class _DashboardState extends State<Dashboard> {
   }
 }
 
-extension _FirstOrNull<T> on Iterable<T> {\n  T? get firstOrNull {\n    final iterator = this.iterator;\n    return iterator.moveNext() ? iterator.current : null;\n  }\n}\n
+extension _FirstOrNull<T> on Iterable<T> {
+  T? get firstOrNull {\n    final iterator = this.iterator;\n    return iterator.moveNext() ? iterator.current : null;\n  }
+}
