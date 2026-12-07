@@ -291,7 +291,10 @@ class _HomeShellState extends State<HomeShell> {
         'strict_route': true,
         'stack': 'system',
       }],
-      'outbounds': [\n        {'type': 'block', 'tag': 'block'},\n        {'type': 'direct', 'tag': 'direct'},\n      ],
+      'outbounds': [
+        {'type': 'block', 'tag': 'block'},
+        {'type': 'direct', 'tag': 'direct'},
+      ],
       'route': {'auto_detect_interface': true, 'final': 'block'},
     });
     await SingBox.instance.connect(config, applyRules: true);
