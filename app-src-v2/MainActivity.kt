@@ -14,11 +14,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 
 class MainActivity : Activity() {
     private val captureRequest = 701
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private lateinit var status: TextView
+    private lateinit var monitorPage: ScrollView
+    private lateinit var reportPage: ScrollView
+    private lateinit var reportText: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,8 +95,47 @@ class MainActivity : Activity() {
             setPadding(0, dp(10), 0, dp(20))
         })
         scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        monitorPage = scroll
+        reportText = TextView(this).apply { textSize = 14f; setTextIsSelectable(true); setPadding(dp(14), dp(12), dp(14), dp(20)) }
+        reportPage = ScrollView(this)
+        val reportContent = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        reportContent.addView(Button(this).apply { text = "Обновить понятный разбор"; setOnClickListener { refreshReport() } })
+        reportContent.addView(reportText)
+        reportPage.addView(reportContent)
+        val tabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        tabs.addView(Button(this@MainActivity).apply {
+            text = "Монитор"
+            setOnClickListener { monitorPage.visibility = android.view.View.VISIBLE; reportPage.visibility = android.view.View.GONE }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        tabs.addView(Button(this@MainActivity).apply {
+            text = "Разбор игры"
+            setOnClickListener { monitorPage.visibility = android.view.View.GONE; reportPage.visibility = android.view.View.VISIBLE; refreshReport() }
+        }, LinearLayout.LayoutParams(0, dp(48), 1f))
+        root.addView(tabs)
+        root.addView(monitorPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(reportPage, LinearLayout.LayoutParams(-1, 0, 1f))
+        reportPage.visibility = android.view.View.GONE
         setContentView(root)
+    }
+
+    private fun refreshReport() {
+        val dir = File(getExternalFilesDir(null), "reports")
+        val report = dir.listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
+        if (report == null) {
+            reportText.text = "Отчёта пока нет.\n\n1. Перейди во вкладку «Монитор».\n2. Разреши доступ к статистике приложений.\n3. Запусти диагностику и поиграй.\n4. Останови диагностику и вернись сюда."
+            return
+        }
+        val rows = try { report.readLines().drop(1).map { it.split(",") }.filter { it.size >= 10 } } catch (_: Exception) { emptyList() }
+        if (rows.isEmpty()) { reportText.text = "Файл отчёта найден, но данных в нём пока нет."; return }
+        val foreground = rows.count { it[2] == "true" }
+        val outside = rows.size - foreground
+        val wifi = rows.mapNotNull { it[6].toIntOrNull()?.takeIf { v -> v in -100..-1 } }
+        val tcp = rows.mapNotNull { it[8].toLongOrNull()?.takeIf { v -> v >= 0 } }.sorted()
+        val failed = rows.count { it[8].toLongOrNull() == -1L }
+        val captures = File(getExternalFilesDir(null), "captures").listFiles()?.count { it.extension.equals("jpg", true) } ?: 0
+        val median = if (tcp.isEmpty()) "нет данных" else "\${tcp[tcp.size / 2]} мс"
+        val wifiText = if (wifi.isEmpty()) "не измерен" else "\${wifi.minOrNull()}…\${wifi.maxOrNull()} dBm"
+        reportText.text = "РАЗБОР ПОСЛЕДНЕЙ ДИАГНОСТИКИ\n\nПериод: \${rows.first()[0]} — \${rows.last()[0]}\nВсего замеров: \${rows.size}\n\nЧТО ПРОИСХОДИЛО\n• Arena Breakout была на экране: $foreground замеров (примерно \${foreground * 5 / 60} мин).\n• Игра не была на экране: $outside замеров.\n• Кадров экрана сохранено: $captures.\n\nСЕТЬ\n• Уровень Wi-Fi: $wifiText. Чем ближе к нулю, тем сильнее сигнал.\n• Медиана контрольного TCP-подключения к игровому адресу: $median. Это НЕ игровой ping.\n• Неудачных контрольных подключений: $failed. Это не означает потерю игровых пакетов.\n\nВАЖНО\nAndroid не даёт приложению достоверно видеть регистрацию попаданий или все игровые пакеты. Захват экрана сохраняет кадры раз в 2 секунды, но пока не распознаёт выстрелы и попадания автоматически. Открытие игры не считается началом матча."
     }
 
     @Suppress("DEPRECATION")
