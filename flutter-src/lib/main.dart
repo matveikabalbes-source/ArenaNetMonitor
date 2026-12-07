@@ -1,0 +1,490 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:cryptography/cryptography.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:sing_box/sing_box.dart';
+
+const orange = Color(0xFFFF6A00);
+const graphite = Color(0xFF202329);
+const panel = Color(0xFF30353D);
+const muted = Color(0xFFADB4BE);
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await SingBox.instance.initialize(const SingBoxOptions(
+    android: SingBoxAndroidOptions(
+      notificationTitle: 'Arena Route VPN',
+      stopActionTitle: 'Отключить VPN',
+    ),
+  ));
+  runApp(const ArenaRouteApp());
+}
+
+class ArenaRouteApp extends StatelessWidget {
+  const ArenaRouteApp({super.key});
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    debugShowCheckedModeBanner: false,
+    title: 'Arena Route VPN',
+    theme: ThemeData(
+      brightness: Brightness.dark,
+      scaffoldBackgroundColor: graphite,
+      colorScheme: ColorScheme.fromSeed(seedColor: orange, brightness: Brightness.dark, primary: orange, surface: panel),
+      appBarTheme: const AppBarTheme(backgroundColor: graphite, foregroundColor: Colors.white, elevation: 0),
+      cardTheme: CardThemeData(color: panel, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18))),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true, fillColor: panel,
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
+      ),
+      useMaterial3: true,
+    ),
+    home: const HomeShell(),
+  );
+}
+
+class RouteResult {
+  RouteResult(this.name, this.ping, this.success, this.message);
+  final String name;
+  final int ping;
+  final bool success;
+  final String message;
+}
+
+class HomeShell extends StatefulWidget {
+  const HomeShell({super.key});
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  final _secure = const FlutterSecureStorage();
+  final _subscriptionController = TextEditingController();
+  StreamSubscription<SingBoxConnectionStatus>? _statusSub;
+  StreamSubscription<SingBoxConnectionStats>? _statsSub;
+  Timer? _searchTimer;
+  int _tab = 0;
+  bool _busy = false;
+  bool _initialized = false;
+  bool _searching = false;
+  String _message = 'Готов к работе';
+  String _adminPassword = '';
+  SingBoxConnectionStatus _status = SingBoxConnectionStatus.disconnected;
+  SingBoxConnectionStats? _stats;
+  List<SingBoxServerConfig> _profiles = [];
+  List<RouteResult> _results = [];
+  int _scanProgress = 0;
+  int _scanTotal = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _statusSub = SingBox.instance.watchConnectionStatus().listen((value) {
+      if (mounted) setState(() => _status = value);
+    });
+    _statsSub = SingBox.instance.watchConnectionStats().listen((value) {
+      if (mounted) setState(() => _stats = value);
+    });
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      await SingBox.instance.requestNotificationPermission();
+      await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true));
+      _profiles = await SingBox.instance.getServerConfigs();
+      if (mounted) setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — можно начать поиск' : 'Библиотека: ${_profiles.length} туннелей'; });
+    } catch (e) {
+      if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
+    }
+  }
+
+  @override
+  void dispose() {
+    _statusSub?.cancel();
+    _statsSub?.cancel();
+    _searchTimer?.cancel();
+    _subscriptionController.dispose();
+    super.dispose();
+  }
+
+  bool get _connected => _status == SingBoxConnectionStatus.connected;
+  String get _statusLabel {
+    if (_searching) return 'ПОИСК ТУННЕЛЕЙ';
+    switch (_status) {
+      case SingBoxConnectionStatus.connected: return 'VPN ПОДКЛЮЧЁН';
+      case SingBoxConnectionStatus.connecting: return 'ПОДКЛЮЧЕНИЕ';
+      case SingBoxConnectionStatus.disconnecting: return 'ОТКЛЮЧЕНИЕ';
+      case SingBoxConnectionStatus.disconnected: return 'VPN НЕ ПОДКЛЮЧЁН';
+    }
+  }
+
+  Future<void> _toggleVpn() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      if (_connected || _status == SingBoxConnectionStatus.connecting) {
+        await SingBox.instance.disconnect();
+        setState(() => _message = 'VPN отключён');
+      } else {
+        _profiles = await SingBox.instance.getServerConfigs();
+        if (_profiles.isEmpty) {
+          await _startSearch();
+        } else {
+          await SingBox.instance.connectToServers(_profiles);
+          setState(() => _message = 'Подключён лучший проверенный маршрут');
+        }
+      }
+    } catch (e) {
+      setState(() => _message = 'Не удалось подключиться: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _startSearch() async {
+    if (_searching) return;
+    setState(() { _searching = true; _message = 'Ищем бесплатные WARP-маршруты Cloudflare…'; });
+    try {
+      await _registerWarpAndScan();
+    } catch (e) {
+      if (mounted) setState(() => _message = 'Поиск продолжается. Последняя ошибка: $e');
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  Future<void> _registerWarpAndScan() async {
+    final algorithm = X25519();
+    final keyPair = await algorithm.newKeyPair();
+    final privateKey = base64Encode(await keyPair.extractPrivateKeyBytes());
+    final publicKey = base64Encode((await keyPair.extractPublicKey()).bytes);
+    final requestBody = jsonEncode({
+      'key': publicKey, 'install_id': '', 'fcm_token': '',
+      'tos': DateTime.now().toUtc().toIso8601String(),
+      'model': 'Android', 'type': 'Android', 'locale': 'en_US',
+    });
+    http.Response? response;
+    for (final host in ['https://api.devices.cloudflare.com', 'https://api.cloudflareclient.com']) {
+      try {
+        final r = await http.post(Uri.parse('$host/v0a2158/reg'),
+          headers: const {
+            'Content-Type': 'application/json',
+            'User-Agent': 'okhttp/3.12.1',
+            'CF-Client-Version': 'a-7.21-0721',
+          },
+          body: requestBody).timeout(const Duration(seconds: 8));
+        if (r.statusCode == 200) { response = r; break; }
+      } catch (_) {}
+    }
+    if (response == null) throw Exception('Cloudflare WARP API недоступен');
+    final json = jsonDecode(response.body) as Map<String, dynamic>;
+    final config = json['config'] as Map<String, dynamic>;
+    final peer = (config['peers'] as List).first as Map<String, dynamic>;
+    final iface = config['interface'] as Map<String, dynamic>;
+    final addresses = iface['addresses'] as Map<String, dynamic>;
+    final clientId = config['client_id'] as String;
+    final reserved = base64Decode(base64.normalize(clientId));
+    final endpoint = (peer['endpoint'] as Map<String, dynamic>)['host'] as String;
+    final split = endpoint.lastIndexOf(':');
+    final host = split > 0 ? endpoint.substring(0, split) : endpoint;
+    final port = split > 0 ? int.tryParse(endpoint.substring(split + 1)) ?? 2408 : 2408;
+    final v4 = _cidr(addresses['v4'] as String, 32);
+    final v6 = _cidr(addresses['v6'] as String? ?? '', 128);
+    final peerKey = peer['public_key'] as String;
+
+    final links = <String>[];
+    links.add(_warpLink(privateKey, host, port, peerKey, v4, v6, reserved, 'WARP-default'));
+    final candidates = _candidateEndpoints();
+    var index = 0;
+    for (final endpointCandidate in candidates) {
+      index++;
+      final i = endpointCandidate.lastIndexOf(':');
+      links.add(_warpLink(privateKey, endpointCandidate.substring(0, i),
+        int.parse(endpointCandidate.substring(i + 1)), peerKey, v4, v6, reserved, 'WARP-${index.toString().padLeft(3, '0')}'));
+    }
+    if (mounted) setState(() { _message = 'Найдено ${links.length} кандидатов. Добавляем в библиотеку…'; _scanTotal = links.length; });
+    final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
+    _profiles = await SingBox.instance.getServerConfigs();
+    if (imported.isEmpty) throw Exception('Движок не принял конфигурации WARP');
+    if (mounted) setState(() { _message = 'Проверяем ${imported.length} туннелей…'; _scanProgress = 0; _results = []; });
+    final byId = {for (final p in imported) p.id: p};
+    final successful = <SingBoxServerConfig>[];
+    for (var start = 0; start < imported.length; start += 64) {
+      final batch = imported.skip(start).take(64).toList();
+      await for (final result in SingBox.instance.pingServers(batch, concurrency: 4, timeout: const Duration(seconds: 6))) {
+        final profile = byId[result.serverId];
+        if (profile != null) {
+          if (result.success) successful.add(profile);
+          if (mounted) setState(() {
+            _scanProgress++;
+            _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
+            _results.sort((a,b) {
+              if (a.success != b.success) return a.success ? -1 : 1;
+              return a.ping.compareTo(b.ping);
+            });
+          });
+        }
+      }
+    }
+    if (successful.isEmpty) throw Exception('Ни один из проверенных WARP-маршрутов не ответил');
+    final best = _results.first;
+    final bestProfile = successful.firstWhere((p) => p.name == best.name, orElse: () => successful.first);
+    await SingBox.instance.setActiveServerConfig(bestProfile.id);
+    await SingBox.instance.connectToActiveServer();
+    _profiles = await SingBox.instance.getServerConfigs();
+    if (mounted) setState(() => _message = 'Подключён лучший проверенный маршрут: ${best.name} • ${best.ping} ms');
+  }
+
+  String _cidr(String value, int bits) {
+    if (value.isEmpty) return '';
+    return value.contains('/') ? value : '$value/$bits';
+  }
+
+  String _warpLink(String priv, String host, int port, String peer, String v4, String v6, List<int> reserved, String name) {
+    final addresses = [v4, if (v6.isNotEmpty) v6].join(',');
+    final params = <String, String>{
+      'publickey': peer,
+      'address': addresses,
+      'allowedips': '0.0.0.0/0,::/0',
+      'mtu': '1280',
+      'reserved': reserved.join(','),
+      'keepalive': '25',
+    };
+    return Uri(scheme: 'wireguard', userInfo: priv, host: host, port: port,
+      queryParameters: params, fragment: name).toString();
+  }
+
+  List<String> _candidateEndpoints() {
+    const cidrs = [
+      '162.159.192', '162.159.193', '162.159.195', '188.114.96',
+      '188.114.97', '188.114.98', '188.114.99', '8.6.112',
+      '8.34.70', '8.34.146', '8.35.211', '8.39.125',
+    ];
+    const hosts = [1, 3, 7, 11, 19, 31, 47, 63, 79, 95, 111, 127, 143, 159, 175, 191, 207, 223, 239];
+    const ports = [2408, 500, 1701, 4500];
+    final ips = <String>[];
+    for (final base in cidrs) {
+      for (final h in hosts) {
+        ips.add('$base.$h');
+        if (ips.length == 75) break;
+      }
+      if (ips.length == 75) break;
+    }
+    final endpoints = <String>[];
+    for (final ip in ips) {
+      for (final port in ports) {
+        endpoints.add('$ip:$port');
+      }
+    }
+    return endpoints;
+  }
+
+  Future<void> _addSubscription() async {
+    final url = _subscriptionController.text.trim();
+    if (url.isEmpty) return;
+    setState(() { _busy = true; _message = 'Загружаем список серверов…'; });
+    try {
+      final sub = await SingBox.instance.addSubscription(url, name: 'Публичный источник');
+      _profiles = await SingBox.instance.getServerConfigs();
+      setState(() => _message = 'Добавлено серверов: ${sub.serverCount}. Всего в библиотеке: ${_profiles.length}');
+      _subscriptionController.clear();
+    } catch (e) {
+      setState(() => _message = 'Не удалось загрузить источник: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _scanLibrary() async {
+    _profiles = await SingBox.instance.getServerConfigs();
+    if (_profiles.isEmpty) { await _startSearch(); return; }
+    setState(() { _busy = true; _scanProgress = 0; _scanTotal = _profiles.length; _results = []; _message = 'Проверяем библиотеку…'; });
+    try {
+      for (var start = 0; start < _profiles.length; start += 64) {
+        final batch = _profiles.skip(start).take(64).toList();
+        await for (final result in SingBox.instance.pingServers(batch, concurrency: 6, timeout: const Duration(seconds: 6))) {
+          final profile = batch.where((p) => p.id == result.serverId).firstOrNull;
+          if (profile != null) {
+            _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
+            _scanProgress++;
+          }
+          if (mounted) setState(() {});
+        }
+      }
+      _results.sort((a,b) {
+        if (a.success != b.success) return a.success ? -1 : 1;
+        return a.ping.compareTo(b.ping);
+      });
+      setState(() => _message = 'Проверка завершена: ${_results.where((r) => r.success).length} рабочих из ${_scanTotal}');
+    } catch (e) {
+      setState(() => _message = 'Ошибка проверки: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _connectBest() async {
+    _profiles = await SingBox.instance.getServerConfigs();
+    final best = _results.where((r) => r.success).firstOrNull;
+    if (best == null) { await _scanLibrary(); return; }
+    final profile = _profiles.where((p) => p.name == best.name).firstOrNull;
+    if (profile == null) return;
+    await SingBox.instance.setActiveServerConfig(profile.id);
+    await SingBox.instance.connectToActiveServer();
+  }
+
+  Future<void> _admin() async {
+    final saved = await _secure.read(key: 'admin_password');
+    final controller = TextEditingController();
+    final firstTime = saved == null;
+    final ok = await showDialog<bool>(context: context, builder: (context) => AlertDialog(
+      backgroundColor: panel,
+      title: Text(firstTime ? 'Создать пароль администратора' : 'Вход администратора'),
+      content: TextField(controller: controller, obscureText: true, autofocus: true,
+        decoration: const InputDecoration(hintText: 'Пароль администратора')),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Продолжить')),
+      ],
+    ));
+    if (ok != true || !mounted) return;
+    if (controller.text.length < 8) {
+      _snack('Пароль должен содержать не менее 8 символов');
+      return;
+    }
+    if (firstTime) {
+      await _secure.write(key: 'admin_password', value: controller.text);
+    } else if (controller.text != saved) {
+      _snack('Неверный пароль');
+      return;
+    }
+    if (!mounted) return;
+    Navigator.push(context, MaterialPageRoute(builder: (_) => AdminPage(
+      onAddSubscription: _addSubscription,
+      onVpnSettings: () => SingBox.instance.openVpnSettings(),
+      controller: _subscriptionController,
+    )));
+  }
+
+  void _snack(String message) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('ARENA ROUTE', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4)),
+        actions: [IconButton(onPressed: _admin, icon: const Icon(Icons.admin_panel_settings_outlined))]),
+      body: !_initialized ? const Center(child: CircularProgressIndicator(color: orange)) :
+        IndexedStack(index: _tab, children: [
+          _home(), _library(), _searchPage(),
+        ]),
+      bottomNavigationBar: NavigationBar(
+        backgroundColor: panel, indicatorColor: orange.withValues(alpha: .2),
+        selectedIndex: _tab, onDestinationSelected: (v) => setState(() => _tab = v),
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'VPN'),
+          NavigationDestination(icon: Icon(Icons.storage), label: 'Библиотека'),
+          NavigationDestination(icon: Icon(Icons.radar), label: 'Поиск'),
+        ],
+      ),
+    );
+  }
+
+  Widget _home() => ListView(padding: const EdgeInsets.all(18), children: [
+    const SizedBox(height: 12),
+    Center(child: Text(_statusLabel, style: TextStyle(color: _connected ? Colors.greenAccent : _searching ? orange : muted, fontWeight: FontWeight.bold, letterSpacing: 1.2))),
+    const SizedBox(height: 22),
+    Center(child: InkWell(
+      onTap: _busy ? null : _toggleVpn,
+      borderRadius: BorderRadius.circular(100),
+      child: AnimatedContainer(duration: const Duration(milliseconds: 200), width: 150, height: 150,
+        decoration: BoxDecoration(shape: BoxShape.circle, color: _connected ? orange : const Color(0xFF555B64),
+          boxShadow: _connected ? [BoxShadow(color: orange.withValues(alpha: .35), blurRadius: 30, spreadRadius: 4)] : []),
+        child: _busy ? const Padding(padding: EdgeInsets.all(52), child: CircularProgressIndicator(color: Colors.white))
+          : const Icon(Icons.power_settings_new, size: 76, color: Colors.white)),
+    )),
+    const SizedBox(height: 24),
+    Center(child: Text(_connected ? 'VPN ВКЛЮЧЁН' : _searching ? 'ПОИСК ТУННЕЛЕЙ…' : 'НАЖМИ ДЛЯ ПОДКЛЮЧЕНИЯ',
+      style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+    const SizedBox(height: 18),
+    _panelCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('СОСТОЯНИЕ', style: TextStyle(color: muted, fontSize: 11, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 10), Text(_message),
+      const SizedBox(height: 14),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        _metric('ЗАГРУЗКА', _formatSpeed(_stats?.downloadSpeed ?? 0)),
+        _metric('ОТДАЧА', _formatSpeed(_stats?.uploadSpeed ?? 0)),
+        _metric('ТУННЕЛИ', '${_profiles.length}'),
+      ]),
+    ])),
+    const SizedBox(height: 12),
+    OutlinedButton.icon(onPressed: () => SingBox.instance.openVpnSettings(),
+      icon: const Icon(Icons.settings), label: const Text('НАСТРОИТЬ ALWAYS-ON И БЛОКИРОВКУ БЕЗ VPN')),
+  ]);
+
+  Widget _library() => ListView(padding: const EdgeInsets.all(16), children: [
+    Text('БИБЛИОТЕКА ТУННЕЛЕЙ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+    const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
+    const SizedBox(height: 14),
+    FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),
+    const SizedBox(height: 12),
+    ..._results.take(100).map((r) => _routeTile(r)),
+    if (_results.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Пока нет результатов проверки. Запусти поиск туннелей.', textAlign: TextAlign.center, style: TextStyle(color: muted))),
+  ]);
+
+  Widget _searchPage() => ListView(padding: const EdgeInsets.all(16), children: [
+    Text('АВТОМАТИЧЕСКИЙ ПОИСК', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+    const SizedBox(height: 8),
+    const Text('Создаём бесплатный WARP-профиль, формируем 300 адресно-портовых кандидатов Cloudflare и проверяем их через туннель.', style: TextStyle(color: muted)),
+    const SizedBox(height: 16),
+    FilledButton.icon(onPressed: _searching || _busy ? null : _startSearch,
+      icon: const Icon(Icons.radar), label: Text(_searching ? 'ПОИСК И ПРОВЕРКА…' : 'НАЙТИ БЕСПЛАТНЫЕ ТУННЕЛИ')),
+    const SizedBox(height: 14),
+    if (_scanTotal > 0) LinearProgressIndicator(value: _scanProgress / _scanTotal, color: orange, backgroundColor: panel),
+    if (_scanTotal > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Проверено: $_scanProgress / $_scanTotal')),
+    const SizedBox(height: 10), Text(_message, style: const TextStyle(color: muted)),
+    const SizedBox(height: 14),
+    ..._results.take(100).map((r) => _routeTile(r)),
+  ]);
+
+  Widget _routeTile(RouteResult r) => Card(child: ListTile(
+    leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
+    title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+    subtitle: Text(r.success ? 'Проверочный RTT: ${r.ping} мс' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
+    trailing: Text(r.success ? '${r.ping} ms' : '—', style: const TextStyle(fontWeight: FontWeight.bold)),
+  ));
+
+  Widget _panelCard(Widget child) => Card(child: Padding(padding: const EdgeInsets.all(16), child: child));
+  Widget _metric(String title, String value) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+    Text(title, style: const TextStyle(color: muted, fontSize: 10, fontWeight: FontWeight.bold)),
+    const SizedBox(height: 4), Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+  ]);
+  String _formatSpeed(int value) => value >= 1024*1024 ? '${(value/1024/1024).toStringAsFixed(1)} MB/s' : value >= 1024 ? '${(value/1024).toStringAsFixed(1)} KB/s' : '$value B/s';
+}
+
+class AdminPage extends StatelessWidget {
+  const AdminPage({super.key, required this.onAddSubscription, required this.onVpnSettings, required this.controller});
+  final Future<void> Function() onAddSubscription;
+  final Future<void> Function() onVpnSettings;
+  final TextEditingController controller;
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('ADMIN CONTROL')),
+    body: ListView(padding: const EdgeInsets.all(18), children: [
+      const Text('ЗАЩИЩЁННАЯ ПАНЕЛЬ', style: TextStyle(color: orange, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 14),
+      const Text('Добавить источник серверов', style: TextStyle(fontWeight: FontWeight.bold)),
+      const SizedBox(height: 8),
+      TextField(controller: controller, keyboardType: TextInputType.url, decoration: const InputDecoration(hintText: 'https://… subscription URL')),
+      const SizedBox(height: 8),
+      FilledButton(onPressed: onAddSubscription, child: const Text('ДОБАВИТЬ ИСТОЧНИК')),
+      const SizedBox(height: 18),
+      OutlinedButton.icon(onPressed: onVpnSettings, icon: const Icon(Icons.shield), label: const Text('НАСТРОЙКИ VPN ANDROID')),
+      const SizedBox(height: 12),
+      const Text('Пароль администратора хранится в защищённом хранилище Android. Биометрия не используется.', style: TextStyle(color: muted)),
+    ]),
+  );
+}
