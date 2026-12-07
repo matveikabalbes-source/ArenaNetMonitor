@@ -21,7 +21,27 @@ jobs:
       - name: Unpack project archive
         run: unzip -o ArenaNetMonitor_v2_fresh.zip -d project
 
-      - name: Set up Gradle 8.9
+      - name: Fix Kotlin variable types
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("project/app/src/main/java/com/example/arenanetmonitor/MonitorService.kt")
+          s = p.read_text()
+          replacements = [
+              ('var dns = ""', 'var dns: Long? = null'),
+              ('var gameTcp = ""', 'var gameTcp: Long? = null'),
+              ('var cloudTcp = ""', 'var cloudTcp: Long? = null'),
+              ('dns, gameTcp, cloudTcp', 'dns ?: "", gameTcp ?: "", cloudTcp ?: ""')
+          ]
+          for old, new in replacements:
+              if old not in s:
+                  raise SystemExit("Не найдена ожидаемая строка: " + old)
+              s = s.replace(old, new)
+          p.write_text(s)
+          print("Исходник исправлен")
+          PY
+
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
