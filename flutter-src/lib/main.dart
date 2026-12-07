@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math';
 
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
@@ -65,13 +64,11 @@ class _HomeShellState extends State<HomeShell> {
   final _subscriptionController = TextEditingController();
   StreamSubscription<SingBoxConnectionStatus>? _statusSub;
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
-  Timer? _searchTimer;
   int _tab = 0;
   bool _busy = false;
   bool _initialized = false;
   bool _searching = false;
   String _message = 'Готов к работе';
-  String _adminPassword = '';
   SingBoxConnectionStatus _status = SingBoxConnectionStatus.disconnected;
   SingBoxConnectionStats? _stats;
   List<SingBoxServerConfig> _profiles = [];
@@ -106,7 +103,6 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     _statusSub?.cancel();
     _statsSub?.cancel();
-    _searchTimer?.cancel();
     _subscriptionController.dispose();
     super.dispose();
   }
@@ -307,7 +303,7 @@ class _HomeShellState extends State<HomeShell> {
       for (var start = 0; start < _profiles.length; start += 64) {
         final batch = _profiles.skip(start).take(64).toList();
         await for (final result in SingBox.instance.pingServers(batch, concurrency: 6, timeout: const Duration(seconds: 6))) {
-          final profile = batch.where((p) => p.id == result.serverId).firstOrNull;
+          final profile = _firstOrNull(batch.where((p) => p.id == result.serverId));
           if (profile != null) {
             _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
             _scanProgress++;
@@ -329,9 +325,9 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _connectBest() async {
     _profiles = await SingBox.instance.getServerConfigs();
-    final best = _results.where((r) => r.success).firstOrNull;
+    final best = _firstOrNull(_results.where((r) => r.success));
     if (best == null) { await _scanLibrary(); return; }
-    final profile = _profiles.where((p) => p.name == best.name).firstOrNull;
+    final profile = _firstOrNull(_profiles.where((p) => p.name == best.name));
     if (profile == null) return;
     await SingBox.instance.setActiveServerConfig(profile.id);
     await SingBox.instance.connectToActiveServer();
@@ -487,4 +483,9 @@ class AdminPage extends StatelessWidget {
       const Text('Пароль администратора хранится в защищённом хранилище Android. Биометрия не используется.', style: TextStyle(color: muted)),
     ]),
   );
+}
+
+T? _firstOrNull<T>(Iterable<T> values) {
+  final iterator = values.iterator;
+  return iterator.moveNext() ? iterator.current : null;
 }
