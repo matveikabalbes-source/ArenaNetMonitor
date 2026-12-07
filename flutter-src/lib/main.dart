@@ -174,6 +174,11 @@ class _HomeShellState extends State<HomeShell> {
 
   void _handleGroups(List<SingBoxOutboundGroup> groups) {
     if (!mounted) return;
+    // Late native group updates must never restart the search UI after a manual stop.
+    if (_manualStop) {
+      setState(() => _groups = groups);
+      return;
+    }
     final group = _firstOrNull(groups.where((g) => g.items.isNotEmpty));
     if (group == null) {
       setState(() => _groups = groups);
@@ -318,6 +323,17 @@ class _HomeShellState extends State<HomeShell> {
     } catch (e) {
       if (mounted && !_manualStop) setState(() => _message = 'Поиск остановлен с ошибкой: $e');
     } finally {
+      // A scan operation may finish after the first disconnect request. Stop once
+      // more here so a late connectToServers completion cannot leave the VPN alive.
+      if (_manualStop) {
+        try {
+          await SingBox.instance.disconnect();
+          _blockModeActive = false;
+          _recordEvent('Manual stop confirmed after scan cancellation');
+        } catch (e) {
+          _recordEvent('Disconnect after scan cancellation failed: $e');
+        }
+      }
       if (mounted) setState(() => _searching = false);
     }
   }
