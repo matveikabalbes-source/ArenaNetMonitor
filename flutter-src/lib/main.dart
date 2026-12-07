@@ -110,7 +110,6 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<SingBoxLogEntry>? _logsSub;
   Timer? _searchTimer;
   Timer? _diagnosticSaveTimer;
-  Timer? _diagnosticSaveTimer;
   int _tab = 0;
   bool _busy = false;
   bool _initialized = false;
@@ -124,13 +123,11 @@ class _HomeShellState extends State<HomeShell> {
   List<SingBoxConnection> _gameConnections = [];
   bool _notifiedRoute = false;
   bool _manualStop = false;
-  bool _blockModeActive = false;
   DateTime? _lastGroupTestAt;
   List<RouteResult> _results = [];
   int _scanProgress = 0;
   int _scanTotal = 0;
   int _candidateCount = 300;
-  int _lastCandidateCount = 0;
   final DateTime _sessionStartedAt = DateTime.now();
   final List<String> _sessionEvents = <String>[];
   final Map<String, int> _endpointHistory = <String, int>{};
@@ -357,15 +354,6 @@ class _HomeShellState extends State<HomeShell> {
     final group = _firstOrNull(_groups.where((g) => g.items.isNotEmpty));
     return group?.selected ?? 'AUTO';
   }
-  String get _statusLabel {
-    if (_searching) return 'ПОИСК ТУННЕЛЕЙ';
-    switch (_status) {
-      case SingBoxConnectionStatus.connected: return 'VPN ПОДКЛЮЧЁН';
-      case SingBoxConnectionStatus.connecting: return 'ПОДКЛЮЧЕНИЕ';
-      case SingBoxConnectionStatus.disconnecting: return 'ОТКЛЮЧЕНИЕ';
-      case SingBoxConnectionStatus.disconnected: return 'VPN НЕ ПОДКЛЮЧЁН';
-    }
-  }
 
   Future<void> _toggleVpn() async {
     if (_busy && !_searching) return;
@@ -378,8 +366,7 @@ class _HomeShellState extends State<HomeShell> {
       setState(() { _busy = true; _searching = false; _message = 'Отключаем VPN…'; });
       try {
         await SingBox.instance.disconnect();
-        _blockModeActive = false;
-        if (mounted) setState(() => _message = 'VPN отключён');
+          if (mounted) setState(() => _message = 'VPN отключён');
       } catch (e) {
         _recordError('vpn_disconnect', e, StackTrace.current);
       if (mounted) setState(() => _message = 'Ошибка отключения: $e');
@@ -470,7 +457,6 @@ class _HomeShellState extends State<HomeShell> {
       if (_manualStop) {
         try {
           await SingBox.instance.disconnect();
-          _blockModeActive = false;
           _recordEvent('Manual stop confirmed after scan cancellation');
         } catch (e) {
           _recordEvent('Disconnect after scan cancellation failed: $e');
@@ -604,7 +590,6 @@ class _HomeShellState extends State<HomeShell> {
     }
     if (_manualStop) return;
     _profiles = await SingBox.instance.getServerConfigs();
-    _lastCandidateCount = _candidateCount;
 
     final profilesByEndpoint = <String, SingBoxServerConfig>{
       for (final profile in _profiles.where((p) => p.name.startsWith('WARP-')))
@@ -625,7 +610,7 @@ class _HomeShellState extends State<HomeShell> {
     final successful = <SingBoxServerConfig>[];
     var persistedSinceLast = 0;
     for (var start = 0; start < warpProfiles.length; start += 16) {
-      if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
+      if (_manualStop) { await SingBox.instance.disconnect(); return; }
       final batch = warpProfiles.skip(start).take(16).toList();
       await for (final result in SingBox.instance.pingServers(
         batch, concurrency: 2, timeout: const Duration(seconds: 5),
