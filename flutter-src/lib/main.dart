@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
@@ -656,6 +657,24 @@ class AdminPage extends StatelessWidget {
       OutlinedButton.icon(onPressed: onVpnSettings, icon: const Icon(Icons.shield), label: const Text('НАСТРОЙКИ VPN ANDROID')),
       const SizedBox(height: 12),
       const Text('Пароль администратора хранится в защищённом хранилище Android. Биометрия не используется.', style: TextStyle(color: muted)),
+      const SizedBox(height: 18),
+      OutlinedButton.icon(
+        icon: const Icon(Icons.description_outlined),
+        label: const Text('ЛИЦЕНЗИИ И ИСХОДНЫЙ КОД'),
+        onPressed: () async {
+          final license = await rootBundle.loadString('assets/LICENSE');
+          final notices = await rootBundle.loadString('assets/THIRD_PARTY_NOTICES.md');
+          if (!context.mounted) return;
+          showDialog<void>(context: context, builder: (dialogContext) => AlertDialog(
+            backgroundColor: panel,
+            title: const Text('Лицензии и сведения'),
+            content: SizedBox(width: 520, height: 420, child: SingleChildScrollView(
+              child: SelectableText('Arena Route VPN uses GPL-3.0-or-later components.\n\nThe software is provided WITHOUT ANY WARRANTY. You may copy and modify it under the GPL terms.\n\nSource: https://github.com/matveikabalbes-source/ArenaNetMonitor/tree/arena-route-vpn\n\nTHIRD-PARTY NOTICES\n$notices\n\nFULL GPL-3.0 LICENSE\n$license'),
+            )),
+            actions: [TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Закрыть'))],
+          ));
+        },
+      ),
     ]),
   );
 }
