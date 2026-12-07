@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:cryptography/cryptography.dart';
 // ignore: deprecated_member_use
@@ -104,6 +105,7 @@ class _HomeShellState extends State<HomeShell> {
   final _notifier = FlutterLocalNotificationsPlugin();
   final _subscriptionController = TextEditingController();
   StreamSubscription<SingBoxConnectionStatus>? _statusSub;
+  StreamSubscription<SingBoxConnectionState>? _stateSub;
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
   StreamSubscription<List<SingBoxOutboundGroup>>? _groupsSub;
   StreamSubscription<List<SingBoxConnection>>? _connectionsSub;
@@ -219,9 +221,13 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _statusSub = SingBox.instance.watchConnectionStatus().listen((value) {
-      if (_status != value) _recordEvent('VPN status: ${value.name}');
+      if (_status != value) _recordEvent('VPN_STATUS ${value.name}');
       if (mounted) setState(() => _status = value);
     });
+    _stateSub = SingBox.instance.watchConnectionState().listen((state) {
+      final error = state.error;
+      if (error != null) _recordEvent('VPN_RUNTIME_ERROR ${error.toString()}');
+    }, onError: (Object e, StackTrace st) => _recordError('vpn_state_stream', e, st));
     _statsSub = SingBox.instance.watchConnectionStats().listen((value) {
       if (mounted) setState(() => _stats = value);
     });
@@ -272,6 +278,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _statusSub?.cancel();
+    _stateSub?.cancel();
     _statsSub?.cancel();
     _groupsSub?.cancel();
     _connectionsSub?.cancel();
@@ -552,12 +559,12 @@ class _HomeShellState extends State<HomeShell> {
     final port = split > 0 ? int.tryParse(endpoint.substring(split + 1)) ?? 2408 : 2408;
 
     if (_manualStop) return;
-    final candidates = await _candidateEndpoints();
+    final candidates = await _candidateEndpoints(bootstrapHost: host);
     final selectedEndpoints = <String>[];
     final defaultEndpoint = '$host:$port';
     selectedEndpoints.add(defaultEndpoint);
-    selectedEndpoints.addAll(candidates.where((value) => value != defaultEndpoint));
-    _recordEvent('SEARCH_CANDIDATES_SELECTED count=${selectedEndpoints.length} freshOrOldestFirst=true pool=${75 * 13}');
+    selectedEndpoints.addAll(candidates.where((value) => value != defaultEndpoint).take(_candidateCount - 1));
+    _recordEvent('SEARCH_CANDIDATES_SELECTED count=${selectedEndpoints.length} freshOrOldestFirst=true pool=curated_ranges_plus_dns');
 
     final existing = await SingBox.instance.getServerConfigs();
     final existingWarpByEndpoint = <String, SingBoxServerConfig>{
@@ -754,7 +761,7 @@ class _HomeShellState extends State<HomeShell> {
     return 'wireguard://${Uri.encodeComponent(priv)}@$host:$port?$query#${Uri.encodeComponent(name)}';
   }
 
-  Future<List<String>> _candidateEndpoints() async {
+  Future<List<String>> _candidateEndpoints({String? bootstrapHost}) async {
     const cidrs = [
       '162.159.192', '162.159.193', '162.159.195', '188.114.96',
       '188.114.97', '188.114.98', '188.114.99', '8.6.112',
@@ -762,7 +769,21 @@ class _HomeShellState extends State<HomeShell> {
       '8.39.204', '8.39.214', '8.47.69',
     ];
     const ports = [2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903];
-    final endpoints = <String>[];
+    final endpoints = <String>{};
+    if (bootstrapHost != null && InternetAddress.tryParse(bootstrapHost) == null) {
+      try {
+        final resolved = await InternetAddress.lookup(bootstrapHost)
+            .timeout(const Duration(seconds: 5));
+        for (final address in resolved) {
+          for (final port in ports) {
+            endpoints.add('${address.address}:$port');
+          }
+        }
+        _recordEvent('DNS_DISCOVERY host=$bootstrapHost addresses=${resolved.map((a) => a.address).join(',')}');
+      } catch (e, st) {
+        _recordError('endpoint_dns_discovery', e, st);
+      }
+    }
     // Walk the full host space of curated Cloudflare prefixes, not five
     // repeated sample addresses. History rotation chooses never-tested nodes first.
     for (final base in cidrs) {
@@ -772,10 +793,10 @@ class _HomeShellState extends State<HomeShell> {
         }
       }
     }
-    endpoints.sort((x, y) =>
-      (_endpointHistory[x] ?? 0).compareTo(_endpointHistory[y] ?? 0));
-    final chosen = endpoints.take(_candidateCount).toList();
-    _recordEvent('ENDPOINT_POOL total=${endpoints.length} never_or_oldest_first=${chosen.length}');
+    final ordered = endpoints.toList()
+      ..sort((x, y) => (_endpointHistory[x] ?? 0).compareTo(_endpointHistory[y] ?? 0));
+    final chosen = ordered.take(_candidateCount).toList();
+    _recordEvent('ENDPOINT_POOL total=${ordered.length} never_or_oldest_first=${chosen.length}');
     return chosen;
   }
   Future<void> _addSubscription() async {
@@ -889,7 +910,9 @@ class _HomeShellState extends State<HomeShell> {
     }
     _profiles = await SingBox.instance.getServerConfigs();
     final profileById = {for (final p in _profiles) p.id: p};
-    final candidates = _results.where((r) => r.success && r.profileId.isNotEmpty)
+    final freshCutoff = DateTime.now().subtract(const Duration(hours: 24));
+    final candidates = _bestProfiles.isNotEmpty ? _bestProfiles : _results
+        .where((r) => r.success && r.profileId.isNotEmpty && r.checkedAt != null && r.checkedAt!.isAfter(freshCutoff))
         .take(16).map((r) => profileById[r.profileId])
         .whereType<SingBoxServerConfig>().toList();
     if (candidates.isEmpty) {
