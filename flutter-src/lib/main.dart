@@ -51,13 +51,46 @@ class ArenaRouteApp extends StatelessWidget {
 }
 
 class RouteResult {
-  RouteResult(this.name, this.ping, this.success, this.message, {this.jitterMs = -1, this.lossPercent = -1});
+  RouteResult(this.name, this.ping, this.success, this.message, {
+    this.profileId = '', this.server = '', this.port = 0, this.protocol = '',
+    this.jitterMs = -1, this.lossPercent = -1, this.attempts = 1,
+    this.failures = 0, this.checkedAt,
+  });
   final String name;
   final int ping;
   final bool success;
   final String message;
+  final String profileId;
+  final String server;
+  final int port;
+  final String protocol;
   final int jitterMs;
   final double lossPercent;
+  final int attempts;
+  final int failures;
+  final DateTime? checkedAt;
+  String get endpoint => server.isEmpty ? 'адрес неизвестен' : '$server:$port';
+  Map<String, dynamic> toMap() => {
+    'name': name, 'ping': ping, 'success': success, 'message': message,
+    'profileId': profileId, 'server': server, 'port': port, 'protocol': protocol,
+    'jitterMs': jitterMs, 'lossPercent': lossPercent, 'attempts': attempts,
+    'failures': failures, 'checkedAt': checkedAt?.toIso8601String(),
+  };
+  factory RouteResult.fromMap(Map<String, dynamic> m) => RouteResult(
+    m['name'] as String? ?? 'Unknown',
+    (m['ping'] as num?)?.toInt() ?? -1,
+    m['success'] as bool? ?? false,
+    m['message'] as String? ?? '',
+    profileId: m['profileId'] as String? ?? '',
+    server: m['server'] as String? ?? '',
+    port: (m['port'] as num?)?.toInt() ?? 0,
+    protocol: m['protocol'] as String? ?? '',
+    jitterMs: (m['jitterMs'] as num?)?.toInt() ?? -1,
+    lossPercent: (m['lossPercent'] as num?)?.toDouble() ?? -1,
+    attempts: (m['attempts'] as num?)?.toInt() ?? 1,
+    failures: (m['failures'] as num?)?.toInt() ?? 0,
+    checkedAt: DateTime.tryParse(m['checkedAt'] as String? ?? ''),
+  );
 }
 
 class HomeShell extends StatefulWidget {
@@ -74,6 +107,7 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
   StreamSubscription<List<SingBoxOutboundGroup>>? _groupsSub;
   StreamSubscription<List<SingBoxConnection>>? _connectionsSub;
+  StreamSubscription<SingBoxLogEntry>? _logsSub;
   Timer? _searchTimer;
   int _tab = 0;
   bool _busy = false;
@@ -97,25 +131,86 @@ class _HomeShellState extends State<HomeShell> {
   int _lastCandidateCount = 0;
   final DateTime _sessionStartedAt = DateTime.now();
   final List<String> _sessionEvents = <String>[];
+  final Map<String, int> _endpointHistory = <String, int>{};
+  bool _diagnosticsLoaded = false;
+  int _lastRunSucceeded = 0;
+  int _lastRunFailed = 0;
+
+  String _redact(String value) => value
+      .replaceAll(RegExp(r'(private[_-]?key|public[_-]?key|password|token|client[_-]?id|secret)\s*[:=]\s*[^,\s]+', caseSensitive: false), r'$1=[REDACTED]')
+      .replaceAll(RegExp(r'(wireguard://)[^@]+@', caseSensitive: false), r'$1[REDACTED]@');
+
   void _recordEvent(String message) {
-    _sessionEvents.add('${DateTime.now().toIso8601String()}  $message');
-    if (_sessionEvents.length > 500) _sessionEvents.removeAt(0);
+    _sessionEvents.add('${DateTime.now().toIso8601String()}  ${_redact(message)}');
+    if (_sessionEvents.length > 2000) _sessionEvents.removeRange(0, _sessionEvents.length - 2000);
+    if (_diagnosticsLoaded) unawaited(_persistDiagnostics());
   }
+
+  void _recordError(String stage, Object error, StackTrace stack) {
+    _recordEvent('ERROR stage=$stage type=${error.runtimeType} message=${_redact(error.toString())}');
+    final lines = stack.toString().split('\n').take(16).join('\n');
+    _recordEvent('STACK stage=$stage\n$lines');
+  }
+
+  Future<void> _loadDiagnostics() async {
+    try {
+      final events = await _secure.read(key: 'arena_route_events');
+      if (events != null) {
+        final decoded = jsonDecode(events) as List<dynamic>;
+        _sessionEvents
+          ..clear()
+          ..addAll(decoded.whereType<String>().take(2000));
+      }
+      final history = await _secure.read(key: 'arena_route_endpoint_history');
+      if (history != null) {
+        final decoded = jsonDecode(history) as Map<String, dynamic>;
+        _endpointHistory
+          ..clear()
+          ..addAll(decoded.map((k, v) => MapEntry(k, (v as num).toInt())));
+      }
+      final savedResults = await _secure.read(key: 'arena_route_results');
+      if (savedResults != null) {
+        final decoded = jsonDecode(savedResults) as List<dynamic>;
+        _results = decoded.whereType<Map>().map((m) =>
+          RouteResult.fromMap(Map<String, dynamic>.from(m))).toList();
+      }
+      _diagnosticsLoaded = true;
+      _recordEvent('Persistent diagnostics restored: ${_results.length} route results, ${_endpointHistory.length} endpoint timestamps');
+    } catch (e, st) {
+      _diagnosticsLoaded = true;
+      _recordError('diagnostics_restore', e, st);
+    }
+  }
+
+  Future<void> _persistDiagnostics() async {
+    try {
+      await _secure.write(key: 'arena_route_events', value: jsonEncode(_sessionEvents));
+      await _secure.write(key: 'arena_route_results', value: jsonEncode(_results.map((r) => r.toMap()).toList()));
+      await _secure.write(key: 'arena_route_endpoint_history', value: jsonEncode(_endpointHistory));
+    } catch (_) {}
+  }
+
   String _buildSessionReport() {
-    final game = _gameConnections.map((c) => '- ${c.network.toUpperCase()} ${c.displayDestination}').join('\\n');
-    final routes = _results.take(100).map((r) => '- ${r.name}: ${r.success ? 'OK' : 'FAIL'}, RTT=${r.ping} ms, jitter=${r.jitterMs} ms, loss=${r.lossPercent}%, ${r.message}').join('\\n');
+    final game = _gameConnections.map((c) => '- ${c.network.toUpperCase()} ${c.displayDestination}').join('\n');
+    final routes = _results.map((r) =>
+      '- ${r.name} | ${r.endpoint} | ${r.protocol} | ${r.success ? 'OK' : 'FAIL'} | RTT=${r.ping}ms | jitter=${r.jitterMs < 0 ? 'n/a' : r.jitterMs.toString() + 'ms'} | control-probe-failures=${r.failures}/${r.attempts} (${r.lossPercent < 0 ? 'n/a' : r.lossPercent.toStringAsFixed(1) + '%'}) | checked=${r.checkedAt?.toIso8601String() ?? 'n/a'} | ${r.message}').join('\n');
     return [
-      'ARENA ROUTE VPN — SESSION REPORT', 'Generated: ${DateTime.now().toIso8601String()}',
-      'Session started: ${_sessionStartedAt.toIso8601String()}', 'VPN status: ${_status.name}',
-      'Searching: $_searching', 'Route: $_activeRouteName', 'Message: $_message',
-      'Profiles: ${_profiles.length}', 'Scan progress: $_scanProgress / $_scanTotal',
+      'ARENA ROUTE VPN — TECHNICAL SESSION REPORT',
+      'Generated: ${DateTime.now().toIso8601String()}',
+      'Session started: ${_sessionStartedAt.toIso8601String()}',
+      'VPN status: ${_status.name}',
+      'Search active: $_searching',
+      'Active route: $_activeRouteName',
+      'Last message: $_message',
+      'Library profiles: ${_profiles.length}',
+      'Last scan: $_scanProgress / $_scanTotal | success=$_lastRunSucceeded | failed=$_lastRunFailed',
       'Traffic: download=${_stats?.downloadSpeed ?? 0} B/s, upload=${_stats?.uploadSpeed ?? 0} B/s',
-      'Game connections: ${_gameConnections.length}\\n${game.isEmpty ? '(none detected)' : game}',
-      'Route probe results:\\n${routes.isEmpty ? '(none)' : routes}',
-      'Session events:\\n${_sessionEvents.isEmpty ? '(none recorded)' : _sessionEvents.join('\\n')}',
-      'NOTE: control-node RTT is not in-game ping or measured game UDP packet loss.',
-      'WARP keys, credentials and passwords are excluded.'
-    ].join('\\n');
+      'GAME CONNECTIONS (${_gameConnections.length}):\n${game.isEmpty ? '(none currently detected)' : game}',
+      'ROUTE PROBE RESULTS (${_results.length}):\n${routes.isEmpty ? '(none)' : routes}',
+      'TECHNICAL EVENTS AND ERRORS:\n${_sessionEvents.isEmpty ? '(none recorded)' : _sessionEvents.join('\n')}',
+      'IMPORTANT: RTT and failures are control-probe measurements, NOT Arena Breakout in-game ping or actual game UDP packet loss.',
+      'WARP keys, credentials, subscription URLs and passwords are excluded.'
+    ].join('\n');
   }
 
   @override
@@ -132,10 +227,19 @@ class _HomeShellState extends State<HomeShell> {
     _connectionsSub = SingBox.instance.watchConnections().listen((connections) {
       final game = connections.where((connection) =>
         connection.isActive && (connection.processName?.contains('com.proximabeta.mf.uamo') ?? false)).toList();
-      if (game.length != _gameConnections.length) _recordEvent('Game connections: ${game.length}');
+      if (game.length != _gameConnections.length) {
+        final destinations = game.map((c) => c.network + ':' + c.displayDestination).join(',');
+        _recordEvent('GAME_CONNECTIONS count=${game.length} destinations=$destinations');
+      }
       if (mounted) setState(() => _gameConnections = game);
     });
-    _recordEvent('App launched');
+    _logsSub = SingBox.instance.watchLogs().listen((entry) {
+      final level = entry.level.name.toLowerCase();
+      if (level.contains('warn') || level.contains('error') || level.contains('fatal')) {
+        _recordEvent('CORE_LOG level=$level ${entry.toString()}');
+      }
+    }, onError: (Object e, StackTrace st) => _recordError('core_log_stream', e, st));
+    _recordEvent('APP_LAUNCHED');
     _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
       // Background checks are allowed only while the user has an active VPN session.
       // Never start a tunnel or a route scan after the user has disconnected.
@@ -154,7 +258,8 @@ class _HomeShellState extends State<HomeShell> {
       // Only the app's small control-plane requests bypass the tunnel so it can discover a replacement when all VPN nodes fail.
       await SingBox.instance.addAppToBypass('com.arena.routevpn');
       _profiles = await SingBox.instance.getServerConfigs();
-      if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }
+      await _loadDiagnostics();
+      if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Библиотека пуста — нажми кнопку поиска' : 'Библиотека: ${_profiles.length} туннелей'; }); }
       // Do not silently establish a VPN tunnel during app startup.
       // The user controls connection exclusively with the main power button.
     } catch (e) {
@@ -168,6 +273,7 @@ class _HomeShellState extends State<HomeShell> {
     _statsSub?.cancel();
     _groupsSub?.cancel();
     _connectionsSub?.cancel();
+    _logsSub?.cancel();
     _subscriptionController.dispose();
     _searchTimer?.cancel();
     super.dispose();
