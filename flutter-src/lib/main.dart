@@ -109,6 +109,7 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<List<SingBoxConnection>>? _connectionsSub;
   StreamSubscription<SingBoxLogEntry>? _logsSub;
   Timer? _searchTimer;
+  Timer? _diagnosticSaveTimer;
   int _tab = 0;
   bool _busy = false;
   bool _initialized = false;
@@ -143,7 +144,10 @@ class _HomeShellState extends State<HomeShell> {
   void _recordEvent(String message) {
     _sessionEvents.add('${DateTime.now().toIso8601String()}  ${_redact(message)}');
     if (_sessionEvents.length > 2000) _sessionEvents.removeRange(0, _sessionEvents.length - 2000);
-    if (_diagnosticsLoaded) unawaited(_persistDiagnostics());
+    if (_diagnosticsLoaded) {
+      _diagnosticSaveTimer?.cancel();
+      _diagnosticSaveTimer = Timer(const Duration(seconds: 2), () => unawaited(_persistDiagnostics()));
+    }
   }
 
   void _recordError(String stage, Object error, StackTrace stack) {
@@ -276,6 +280,7 @@ class _HomeShellState extends State<HomeShell> {
     _logsSub?.cancel();
     _subscriptionController.dispose();
     _searchTimer?.cancel();
+    _diagnosticSaveTimer?.cancel();
     super.dispose();
   }
 
@@ -293,16 +298,36 @@ class _HomeShellState extends State<HomeShell> {
     }
     final working = group.items.where((item) => item.urlTestDelay != null && item.urlTestDelay! > 0).toList();
     final selected = _firstOrNull(group.items.where((item) => item.tag == group.selected));
-    final updatedResults = group.items.map((item) {
-      final previous = _firstOrNull(_results.where((r) => r.name == item.tag));
-      final delay = item.urlTestDelay ?? previous?.ping ?? 0;
-      return RouteResult(item.tag, delay, item.urlTestDelay != null && item.urlTestDelay! > 0,
-        previous?.message ?? '', jitterMs: previous?.jitterMs ?? -1, lossPercent: previous?.lossPercent ?? -1);
-    }).toList();
+    final updatedResults = List<RouteResult>.from(_results);
+    for (final item in group.items) {
+      final profile = _firstOrNull(_profiles.where((p) => p.name == item.tag));
+      final index = updatedResults.indexWhere((r) => r.name == item.tag);
+      final previous = index >= 0 ? updatedResults[index] : null;
+      final delay = item.urlTestDelay ?? previous?.ping ?? -1;
+      final updated = RouteResult(
+        item.tag, delay, item.urlTestDelay != null && item.urlTestDelay! > 0,
+        previous?.message ?? '',
+        profileId: previous?.profileId ?? profile?.id ?? '',
+        server: previous?.server ?? profile?.server ?? '',
+        port: previous?.port ?? profile?.port ?? 0,
+        protocol: previous?.protocol ?? profile?.protocol ?? '',
+        jitterMs: previous?.jitterMs ?? -1,
+        lossPercent: previous?.lossPercent ?? -1,
+        attempts: previous?.attempts ?? 1,
+        failures: previous?.failures ?? 0,
+        checkedAt: previous?.checkedAt,
+      );
+      if (index >= 0) {
+        updatedResults[index] = updated;
+      } else {
+        updatedResults.add(updated);
+      }
+    }
     if (working.isNotEmpty) {
       setState(() {
         _groups = groups;
         _results = updatedResults;
+        unawaited(_persistDiagnostics());
         _searching = false;
         _message = 'Рабочий маршрут: ${selected?.tag ?? group.selected} • ${selected?.urlTestDelay ?? working.first.urlTestDelay} ms';
       });
@@ -319,6 +344,7 @@ class _HomeShellState extends State<HomeShell> {
       setState(() {
         _groups = groups;
         _results = updatedResults;
+        unawaited(_persistDiagnostics());
         _searching = true;
         _message = 'Проверяем доступные туннели Cloudflare…';
       });
@@ -419,11 +445,7 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _startSearch({bool force = false}) async {
     if (_searching && !force) return;
-    if (_connected && _groups.isNotEmpty && _lastCandidateCount == _candidateCount) {
-      await _refreshGroups();
-      return;
-    }
-    if (_connected && _groups.isNotEmpty && _gameConnections.isNotEmpty) {
+    if (_gameConnections.isNotEmpty) {
       if (mounted) setState(() => _message = 'Расширение библиотеки маршрутов применим после завершения игрового трафика');
       return;
     }
@@ -457,29 +479,6 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _startBlockMode() async {
-    if (_connected || _blockModeActive) return;
-    final config = jsonEncode({
-      'log': {'level': 'warn'},
-      'inbounds': [{
-        'type': 'tun',
-        'tag': 'tun-in',
-        'interface_name': 'tun0',
-        'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
-        'mtu': 1280,
-        'auto_route': true,
-        'strict_route': true,
-        'stack': 'system',
-      }],
-      'outbounds': [
-        {'type': 'block', 'tag': 'block'},
-        {'type': 'direct', 'tag': 'direct'},
-      ],
-      'route': {'auto_detect_interface': true, 'final': 'block'},
-    });
-    await SingBox.instance.connect(config, applyRules: true);
-    _blockModeActive = true;
-  }
 
   Future<void> _registerWarpAndScan() async {
     String privateKey;
