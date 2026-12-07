@@ -135,8 +135,8 @@ class _DashboardState extends State<Dashboard> {
       final old = _connectionTotals[c.id] ?? const [0, 0];
       final up = c.uploadTotal < old[0] ? c.uploadTotal : c.uploadTotal;
       final down = c.downloadTotal < old[1] ? c.downloadTotal : c.downloadTotal;
-      _sentBytes += (up - old[0]).clamp(0, 1 << 60);
-      _receivedBytes += (down - old[1]).clamp(0, 1 << 60);
+      _sentBytes += (up - old[0]).clamp(0, 1 << 60).toInt();
+      _receivedBytes += (down - old[1]).clamp(0, 1 << 60).toInt();
       _connectionTotals[c.id] = [up, down];
     }
     if (_connectionTotals.length > 5000) _connectionTotals.clear();
@@ -459,3 +459,5 @@ class _DashboardState extends State<Dashboard> {
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 }
+
+extension _FirstOrNull<T> on Iterable<T> {\n  T? get firstOrNull {\n    final iterator = this.iterator;\n    return iterator.moveNext() ? iterator.current : null;\n  }\n}\n
