@@ -431,7 +431,8 @@ class _HomeShellState extends State<HomeShell> {
       _blockModeActive = false;
       if (_manualStop) return;
       await _registerWarpAndScan();
-    } catch (e) {
+    } catch (e, st) {
+      _recordError('warp_search', e, st);
       if (mounted && !_manualStop) setState(() => _message = 'Поиск остановлен с ошибкой: $e');
     } finally {
       // A scan operation may finish after the first disconnect request. Stop once
@@ -835,60 +836,200 @@ class _HomeShellState extends State<HomeShell> {
     final url = _subscriptionController.text.trim();
     if (url.isEmpty) return;
     setState(() { _busy = true; _message = 'Загружаем список серверов…'; });
+    _recordEvent('SUBSCRIPTION_IMPORT_STARTED');
     try {
       final sub = await SingBox.instance.addSubscription(url, name: 'Публичный источник');
       _profiles = await SingBox.instance.getServerConfigs();
-      if (_gameConnections.isEmpty && _profiles.isNotEmpty) {
-        await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
-      }
-      setState(() => _message = 'Добавлено серверов: ${sub.serverCount}. Всего в библиотеке: ${_profiles.length}');
+      _recordEvent('SUBSCRIPTION_IMPORT_COMPLETED servers=${sub.serverCount} library=${_profiles.length}');
+      if (mounted) setState(() => _message = 'Добавлено серверов: ${sub.serverCount}. Они сохранены, но не подключены автоматически.');
       _subscriptionController.clear();
-    } catch (e) {
-      setState(() => _message = 'Не удалось загрузить источник: $e');
+    } catch (e, st) {
+      _recordError('subscription_import', e, st);
+      if (mounted) setState(() => _message = 'Не удалось загрузить источник: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
   Future<void> _scanLibrary() async {
-    if (_gameConnections.isNotEmpty) { _snack('Проверку всех маршрутов отложили до выхода из игры, чтобы не переключать туннель в матче'); return; }
+    if (_gameConnections.isNotEmpty) {
+      _snack('Проверку отложили до выхода из игры, чтобы не менять маршрут в матче');
+      return;
+    }
+    if (_searching || _busy) return;
     _profiles = await SingBox.instance.getServerConfigs();
     if (_profiles.isEmpty) { await _startSearch(); return; }
-    setState(() { _busy = true; _scanProgress = 0; _scanTotal = _profiles.length; _results = []; _message = 'Проверяем библиотеку…'; });
+    _manualStop = false;
+    setState(() {
+      _busy = true;
+      _searching = true;
+      _scanProgress = 0;
+      _scanTotal = _profiles.length;
+      _results = [];
+      _lastRunSucceeded = 0;
+      _lastRunFailed = 0;
+      _message = 'Отключаем VPN и проверяем библиотеку без перехвата трафика…';
+    });
+    _recordEvent('LIBRARY_SCAN_STARTED profiles=${_profiles.length}');
     try {
-      // Load only a small batch into the native core; large profile sets can exhaust
-      // Android memory and terminate the process before Dart can catch an exception.
+      final status = await SingBox.instance.getConnectionStatus();
+      if (status != SingBoxConnectionStatus.disconnected) {
+        await SingBox.instance.disconnect();
+        _recordEvent('VPN_DISCONNECTED_FOR_LIBRARY_SCAN');
+      }
+      final byId = {for (final p in _profiles) p.id: p};
       for (var start = 0; start < _profiles.length; start += 16) {
+        if (_manualStop) break;
         final batch = _profiles.skip(start).take(16).toList();
-        await SingBox.instance.connectToServers(batch, waitUntilConnected: false);
-        await for (final result in SingBox.instance.pingServers(batch, concurrency: 2, timeout: const Duration(seconds: 5))) {
-          final profile = _firstOrNull(batch.where((p) => p.id == result.serverId));
-          if (profile != null) {
-            _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
-            _scanProgress++;
-          }
+        await for (final result in SingBox.instance.pingServers(
+          batch, concurrency: 2, timeout: const Duration(seconds: 5),
+        )) {
+          if (_manualStop) break;
+          final profile = byId[result.serverId];
+          if (profile == null) continue;
+          _results.add(RouteResult(
+            profile.name, result.ping, result.success,
+            result.errorMessage ?? (result.success ? '' : 'Нет ответа'),
+            profileId: profile.id, server: profile.server, port: profile.port,
+            protocol: profile.protocol, attempts: 1, failures: result.success ? 0 : 1,
+            lossPercent: result.success ? 0 : 100, checkedAt: DateTime.now(),
+          ));
+          _endpointHistory['${profile.server}:${profile.port}'] = DateTime.now().millisecondsSinceEpoch;
+          _scanProgress++;
+          _recordEvent('${result.success ? 'LIBRARY_PROBE_OK' : 'LIBRARY_PROBE_FAIL'} profile=${profile.name} endpoint=${profile.server}:${profile.port} rtt=${result.ping} error=${result.errorMessage ?? ''}');
           if (mounted) setState(() {});
+          if (_scanProgress % 10 == 0) await _persistDiagnostics();
         }
       }
-      _results.sort((a,b) {
-        if (a.success != b.success) return a.success ? -1 : 1;
-        return a.ping.compareTo(b.ping);
-      });
-      setState(() => _message = 'Проверка завершена: ${_results.where((r) => r.success).length} рабочих из $_scanTotal');
-    } catch (e) {
-      setState(() => _message = 'Ошибка проверки: $e');
+      if (!_manualStop) {
+        _results.sort((x, y) {
+          if (x.success != y.success) return x.success ? -1 : 1;
+          return x.ping.compareTo(y.ping);
+        });
+        _lastRunSucceeded = _results.where((r) => r.success).length;
+        _lastRunFailed = _results.length - _lastRunSucceeded;
+        final profileById = {for (final p in _profiles) p.id: p};
+        _bestProfiles = _results.where((r) => r.success).take(16)
+            .map((r) => profileById[r.profileId])
+            .whereType<SingBoxServerConfig>().toList();
+        _recordEvent('LIBRARY_SCAN_COMPLETED checked=$_scanProgress success=$_lastRunSucceeded failed=$_lastRunFailed');
+        if (mounted) setState(() => _message = 'Проверка завершена: $_lastRunSucceeded ответили, $_lastRunFailed без ответа. VPN выключен.');
+      } else {
+        _recordEvent('LIBRARY_SCAN_CANCELLED checked=$_scanProgress');
+        if (mounted) setState(() => _message = 'Проверка остановлена пользователем.');
+      }
+      await _persistDiagnostics();
+    } catch (e, st) {
+      _recordError('library_scan', e, st);
+      if (mounted) setState(() => _message = 'Ошибка проверки библиотеки: $e');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (_manualStop) {
+        try { await SingBox.instance.disconnect(); } catch (_) {}
+      }
+      if (mounted) setState(() { _busy = false; _searching = false; });
     }
   }
 
   Future<void> _connectBest() async {
-    if (_gameConnections.isNotEmpty) { _snack('Маршрут не меняем во время игрового трафика'); return; }
+    if (_gameConnections.isNotEmpty) {
+      _snack('Маршрут не меняем во время игрового трафика');
+      return;
+    }
     _profiles = await SingBox.instance.getServerConfigs();
-    if (_profiles.isEmpty) { await _startSearch(); return; }
-    await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
+    final profileById = {for (final p in _profiles) p.id: p};
+    final candidates = _results.where((r) => r.success && r.profileId.isNotEmpty)
+        .take(16).map((r) => profileById[r.profileId])
+        .whereType<SingBoxServerConfig>().toList();
+    if (candidates.isEmpty) {
+      _snack('Нет проверенных рабочих узлов. Сначала запусти поиск.');
+      return;
+    }
+    try {
+      _recordEvent('CONNECT_BEST requested count=${candidates.length}');
+      await SingBox.instance.connectToServers(candidates);
+      _bestProfiles = candidates;
+      if (mounted) setState(() => _message = 'Подключено к проверенным узлам. Автовыбор использует только этот список.');
+    } catch (e, st) {
+      _recordError('connect_best', e, st);
+      if (mounted) setState(() => _message = 'Не удалось подключить проверенные узлы: $e');
+    }
   }
 
+  Future<void> _recheckRoute(RouteResult route) async {
+    final profile = _firstOrNull(_profiles.where((p) => p.id == route.profileId)) ??
+        _firstOrNull(_profiles.where((p) => p.server == route.server && p.port == route.port && p.name == route.name));
+    if (profile == null) {
+      _snack('Профиль не найден в библиотеке');
+      return;
+    }
+    if (_gameConnections.isNotEmpty) {
+      _snack('Повторную проверку отложили до выхода из игры');
+      return;
+    }
+    try {
+      if (await SingBox.instance.getConnectionStatus() != SingBoxConnectionStatus.disconnected) {
+        await SingBox.instance.disconnect();
+      }
+      final samples = <int>[];
+      String lastError = '';
+      for (var i = 0; i < 5; i++) {
+        final result = await SingBox.instance.ping(profile, timeout: const Duration(seconds: 6));
+        if (result.success) {
+          samples.add(result.ping);
+        } else {
+          lastError = result.errorMessage ?? 'Нет ответа';
+        }
+      }
+      final failures = 5 - samples.length;
+      final average = samples.isEmpty ? -1 : (samples.reduce((x, y) => x + y) / samples.length).round();
+      final updated = RouteResult(
+        profile.name, average, samples.length >= 3,
+        samples.length >= 3 ? '' : lastError.isEmpty ? 'Повторная проверка нестабильна' : lastError,
+        profileId: profile.id, server: profile.server, port: profile.port,
+        protocol: profile.protocol, attempts: 5, failures: failures,
+        lossPercent: failures * 20.0, jitterMs: _averageJitter(samples),
+        checkedAt: DateTime.now(),
+      );
+      final index = _results.indexWhere((r) => r.profileId == profile.id);
+      if (index >= 0) _results[index] = updated; else _results.add(updated);
+      _endpointHistory['${profile.server}:${profile.port}'] = DateTime.now().millisecondsSinceEpoch;
+      _results.sort((x, y) {
+        if (x.success != y.success) return x.success ? -1 : 1;
+        if (x.lossPercent != y.lossPercent) return x.lossPercent.compareTo(y.lossPercent);
+        return x.ping.compareTo(y.ping);
+      });
+      _recordEvent('NODE_RECHECK endpoint=${profile.server}:${profile.port} replies=${samples.length}/5 avg=$average jitter=${updated.jitterMs} failures=$failures/5');
+      await _persistDiagnostics();
+      if (mounted) setState(() => _message = 'Повторная проверка ${profile.name}: ответов ${samples.length}/5');
+    } catch (e, st) {
+      _recordError('node_recheck', e, st);
+      if (mounted) setState(() => _message = 'Ошибка повторной проверки: $e');
+    }
+  }
+
+  Future<void> _removeRoute(RouteResult route) async {
+    if (_gameConnections.isNotEmpty) {
+      _snack('Удаление отложено до завершения игрового трафика');
+      return;
+    }
+    final profile = _firstOrNull(_profiles.where((p) => p.id == route.profileId));
+    if (profile == null) return;
+    try {
+      if (_groups.any((g) => g.selected == profile.name)) {
+        await SingBox.instance.disconnect();
+      }
+      await SingBox.instance.removeServerConfig(profile.id);
+      _profiles = await SingBox.instance.getServerConfigs();
+      _results.removeWhere((r) => r.profileId == profile.id);
+      _bestProfiles.removeWhere((p) => p.id == profile.id);
+      _recordEvent('PROFILE_REMOVED name=${profile.name} endpoint=${profile.server}:${profile.port}');
+      await _persistDiagnostics();
+      if (mounted) setState(() => _message = 'Удалён профиль ${profile.name}');
+    } catch (e, st) {
+      _recordError('profile_remove', e, st);
+      _snack('Не удалось удалить профиль: $e');
+    }
+  }
   Future<void> _admin() async {
     final navigator = Navigator.of(context);
     final now = DateTime.now().millisecondsSinceEpoch;
