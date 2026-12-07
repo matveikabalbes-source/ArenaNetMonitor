@@ -483,8 +483,19 @@ class _HomeShellState extends State<HomeShell> {
       if (_manualStop) return;
       await _registerWarpAndScan();
     } catch (e, st) {
-      _recordError('warp_search', e, st);
-      if (mounted && !_manualStop) setState(() => _message = 'Поиск остановлен с ошибкой: $e');
+      // WARP is optional. If its registration/API is unavailable, still scan
+      // every provider profile already in the user's library.
+      _recordError('warp_source_unavailable', e, st);
+      if (!_manualStop) {
+        _profiles = await SingBox.instance.getServerConfigs();
+        if (_profiles.isNotEmpty) {
+          _recordEvent('SEARCH_FALLBACK imported_profiles=${_profiles.length} reason=warp_source_unavailable');
+          if (mounted) setState(() { _searching = false; _message = 'Источник WARP недоступен. Проверяем остальные добавленные источники…'; });
+          await _scanLibrary();
+        } else if (mounted) {
+          setState(() => _message = 'WARP недоступен, а других источников пока нет. Добавь подписку узлов. Ошибка: $e');
+        }
+      }
     } finally {
       // A scan operation may finish after the first disconnect request. Stop once
       // more here so a late connectToServers completion cannot leave the VPN alive.
@@ -1167,7 +1178,7 @@ class _HomeShellState extends State<HomeShell> {
     const SizedBox(height: 8),
     const Text('WARP — только один источник. Поиск также проверяет все профили из добавленных подписок и источников: разные провайдеры, протоколы и адреса.', style: TextStyle(color: muted)),
     const SizedBox(height: 6),
-    const Text('Адреса WARP берутся из ограниченного пула официальной инфраструктуры и DNS. Остальные узлы поступают из добавленных источников. Случайные открытые порты не считаются VPN-узлами.', style: TextStyle(color: muted, fontSize: 12)),
+    const Text('300/975 — лимит адресов WARP за запуск. Все профили из подписок проверяются дополнительно, с их собственными IP, портами и протоколами. Если WARP недоступен, поиск всё равно проверяет остальные источники. Случайные открытые порты не считаются VPN-узлами.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 12),
     TextField(controller: _subscriptionController, keyboardType: TextInputType.url,
       decoration: const InputDecoration(labelText: 'Ссылка на подписку узлов', hintText: 'https://…')),
