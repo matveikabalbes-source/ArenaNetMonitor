@@ -21,6 +21,7 @@ jobs:
           cp flutter-src/pubspec.yaml /tmp/arena_route_vpn/pubspec.yaml
           rm -rf /tmp/arena_route_vpn/lib
           cp -R flutter-src/lib /tmp/arena_route_vpn/lib
+          rm -rf /tmp/arena_route_vpn/test
           python3 - <<'PY'
           from pathlib import Path
           manifest = Path("/tmp/arena_route_vpn/android/app/src/main/AndroidManifest.xml")
