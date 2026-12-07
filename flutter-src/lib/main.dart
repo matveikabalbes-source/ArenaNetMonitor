@@ -403,6 +403,7 @@ class _HomeShellState extends State<HomeShell> {
     final host = split > 0 ? endpoint.substring(0, split) : endpoint;
     final port = split > 0 ? int.tryParse(endpoint.substring(split + 1)) ?? 2408 : 2408;
 
+    if (_manualStop) return;
     final links = <String>[];
     links.add(_warpLink(privateKey, host, port, peerKey, v4, v6, reserved, 'WARP-default'));
     final candidates = _candidateEndpoints();
@@ -414,7 +415,9 @@ class _HomeShellState extends State<HomeShell> {
         int.parse(endpointCandidate.substring(i + 1)), peerKey, v4, v6, reserved, 'WARP-${index.toString().padLeft(3, '0')}'));
     }
     if (mounted) setState(() { _message = 'Найдено ${links.length} кандидатов. Добавляем в библиотеку…'; _scanTotal = links.length; });
+    if (_manualStop) return;
     await SingBox.instance.importServerConfigs(links.join('\n'));
+    if (_manualStop) return;
     _profiles = await SingBox.instance.getServerConfigs();
     _lastCandidateCount = _candidateCount;
     final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-')).toList();
@@ -426,9 +429,12 @@ class _HomeShellState extends State<HomeShell> {
     // Never load hundreds of WireGuard outbounds into libbox at once.
     // Reconfigure and probe at most 16 profiles per batch to limit native memory pressure.
     for (var start = 0; start < warpProfiles.length; start += 16) {
+      if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
       final batch = warpProfiles.skip(start).take(16).toList();
       await SingBox.instance.connectToServers(batch, waitUntilConnected: false);
+      if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
       await for (final result in SingBox.instance.pingServers(batch, concurrency: 2, timeout: const Duration(seconds: 5))) {
+        if (_manualStop) break;
         final profile = byId[result.serverId];
         if (profile != null) {
           if (result.success) { successful.add(profile); }
@@ -443,6 +449,7 @@ class _HomeShellState extends State<HomeShell> {
         }
       }
     }
+    if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
     if (successful.isEmpty) {
       if (mounted) setState(() { _searching = true; _message = 'Пока нет ответивших узлов. VPN остаётся в защитном режиме, продолжаем поиск.'; });
       return;
@@ -458,12 +465,15 @@ class _HomeShellState extends State<HomeShell> {
     final finalists = successful.take(16).toList();
     final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
     for (var round = 0; round < 5; round++) {
+      if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
       await for (final result in SingBox.instance.pingServers(
         finalists, concurrency: 2, timeout: const Duration(seconds: 6),
       )) {
+        if (_manualStop) break;
         if (result.success) samples[result.serverId]?.add(result.ping);
       }
     }
+    if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
     for (final profile in finalists) {
       final values = samples[profile.id] ?? <int>[];
       final average = values.isEmpty ? 999999 : (values.reduce((a, b) => a + b) / values.length).round();
