@@ -688,14 +688,29 @@ class _HomeShellState extends State<HomeShell> {
 
   Widget _home() => ListView(padding: const EdgeInsets.all(18), children: [
     const SizedBox(height: 12),
-    Center(child: Text(_statusLabel, style: TextStyle(color: _connected ? Colors.greenAccent : _searching ? orange : muted, fontWeight: FontWeight.bold, letterSpacing: 1.2))),
-    const SizedBox(height: 22),
     Center(child: InkWell(
       onTap: _busy ? null : _toggleVpn,
       borderRadius: BorderRadius.circular(100),
       child: AnimatedContainer(duration: const Duration(milliseconds: 200), width: 150, height: 150,
-        decoration: BoxDecoration(shape: BoxShape.circle, color: _connected && !_searching ? orange : const Color(0xFF555B64),
-          boxShadow: _connected && !_searching ? [BoxShadow(color: orange.withValues(alpha: .35), blurRadius: 30, spreadRadius: 4)] : []),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          color: _connected && !_searching
+              ? Colors.green
+              : _status == SingBoxConnectionStatus.disconnected && !_searching
+                  ? Colors.red
+                  : orange,
+          boxShadow: [
+            BoxShadow(
+              color: (_connected && !_searching
+                  ? Colors.green
+                  : _status == SingBoxConnectionStatus.disconnected && !_searching
+                      ? Colors.red
+                      : orange).withValues(alpha: .38),
+              blurRadius: 30,
+              spreadRadius: 4,
+            ),
+          ],
+        ),
         child: _busy ? const Padding(padding: EdgeInsets.all(52), child: CircularProgressIndicator(color: Colors.white))
           : const Icon(Icons.power_settings_new, size: 76, color: Colors.white)),
     )),
