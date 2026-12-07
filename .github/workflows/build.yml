@@ -21,14 +21,21 @@ jobs:
       - name: Unpack project archive
         run: unzip -o ArenaNetMonitor_v2_fresh.zip -d project
 
-      - name: Inspect app source
+      - name: Declare usage access permission
         run: |
-          echo '===== MAIN ACTIVITY ====='
-          cat project/app/src/main/java/com/example/arenanetmonitor/MainActivity.kt
-          echo '===== MONITOR SERVICE ====='
-          cat project/app/src/main/java/com/example/arenanetmonitor/MonitorService.kt
-          echo '===== MANIFEST ====='
-          cat project/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("project/app/src/main/AndroidManifest.xml")
+          s = p.read_text()
+          permission = '    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" />'
+          if permission not in s:
+              anchor = '    <uses-permission android:name="android.permission.INTERNET" />'
+              if anchor not in s:
+                  raise SystemExit("Не найдено место для добавления разрешения")
+              s = s.replace(anchor, anchor + "\\n" + permission, 1)
+          p.write_text(s)
+          print("PACKAGE_USAGE_STATS объявлено в manifest")
+          PY
 
       - name: Fix Kotlin variable types
         run: |
@@ -71,8 +78,8 @@ jobs:
                   applicationId = "com.example.arenanetmonitor"
                   minSdk = 26
                   targetSdk = 35
-                  versionCode = 2
-                  versionName = "1.1"
+                  versionCode = 3
+                  versionName = "1.2"
               }
 
               compileOptions {
