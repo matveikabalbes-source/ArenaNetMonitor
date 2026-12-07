@@ -21,9 +21,9 @@ class MainActivity : Activity() {
     private var receiverRegistered = false
     private val speechReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            avatar.setSpeaking(intent?.getBooleanExtra("speaking", false) == true)
-            if (intent?.getBooleanExtra("speaking", false) == true) status.text = "Говорю"
-            else status.text = "Ожидаю команду «Джарвис»"
+            val speaking = intent?.getBooleanExtra("speaking", false) == true
+            avatar.setSpeaking(speaking)
+            status.text = intent?.getStringExtra("status") ?: if (speaking) "Говорю" else "Ожидаю команду"
         }
     }
 
@@ -104,7 +104,7 @@ class MainActivity : Activity() {
     private fun startJarvis() {
         val intent = Intent(this, WakeWordService::class.java)
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        status.text = "Активен. Скажите: «Джарвис»"
+        status.text = "Запускаю микрофон и голосовой движок…"
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
