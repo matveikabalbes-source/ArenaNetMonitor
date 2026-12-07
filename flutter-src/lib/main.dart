@@ -321,7 +321,14 @@ class _HomeShellState extends State<HomeShell> {
     if (mounted) setState(() => _message = 'Подключён лучший проверенный маршрут: ${best.name} • ${best.ping} ms');
   }
 
-  int _averageJitter(List<int> values) {\n    if (values.length < 2) return 999999;\n    var total = 0;\n    for (var i = 1; i < values.length; i++) { total += (values[i] - values[i - 1]).abs(); }\n    return (total / (values.length - 1)).round();\n  }\n\n  String _cidr(String value, int bits) {
+  int _averageJitter(List<int> values) {
+    if (values.length < 2) return 999999;
+    var total = 0;
+    for (var i = 1; i < values.length; i++) { total += (values[i] - values[i - 1]).abs(); }
+    return (total / (values.length - 1)).round();
+  }
+
+  String _cidr(String value, int bits) {
     if (value.isEmpty) return '';
     return value.contains('/') ? value : '$value/$bits';
   }
