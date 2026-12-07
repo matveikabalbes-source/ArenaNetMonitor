@@ -445,7 +445,6 @@ class _HomeShellState extends State<HomeShell> {
       if (_status != SingBoxConnectionStatus.disconnected) {
         await SingBox.instance.disconnect();
       }
-      _blockModeActive = false;
       if (_manualStop) return;
       await _registerWarpAndScan();
     } catch (e, st) {
@@ -654,7 +653,7 @@ class _HomeShellState extends State<HomeShell> {
         }
       }
     }
-    if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
+    if (_manualStop) { await SingBox.instance.disconnect(); return; }
     _lastRunSucceeded = successful.length;
     _lastRunFailed = warpProfiles.length - successful.length;
     await _persistDiagnostics();
@@ -677,7 +676,7 @@ class _HomeShellState extends State<HomeShell> {
     final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
     _recordEvent('FINALISTS_RECHECK count=${finalists.length} rounds=5');
     for (var round = 0; round < 5; round++) {
-      if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
+      if (_manualStop) { await SingBox.instance.disconnect(); return; }
       await for (final result in SingBox.instance.pingServers(
         finalists, concurrency: 2, timeout: const Duration(seconds: 6),
       )) {
@@ -685,7 +684,7 @@ class _HomeShellState extends State<HomeShell> {
         if (result.success) samples[result.serverId]?.add(result.ping);
       }
     }
-    if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
+    if (_manualStop) { await SingBox.instance.disconnect(); return; }
     for (final profile in finalists) {
       final values = samples[profile.id] ?? <int>[];
       final average = values.isEmpty ? -1 : (values.reduce((x, y) => x + y) / values.length).round();
@@ -710,9 +709,16 @@ class _HomeShellState extends State<HomeShell> {
       if (x.ping != y.ping) return x.ping.compareTo(y.ping);
       return x.jitterMs.compareTo(y.jitterMs);
     });
+    if (_results.length > 3000) {
+      _results.sort((x, y) =>
+        (y.checkedAt?.millisecondsSinceEpoch ?? 0).compareTo(x.checkedAt?.millisecondsSinceEpoch ?? 0));
+      _results.removeRange(3000, _results.length);
+    }
     _profiles = await SingBox.instance.getServerConfigs();
     final profileById = {for (final p in _profiles) p.id: p};
-    _bestProfiles = _results.where((r) => r.success && r.profileId.isNotEmpty)
+    final finalistIds = finalists.map((p) => p.id).toSet();
+    _bestProfiles = _results.where((r) =>
+        finalistIds.contains(r.profileId) && r.success && r.profileId.isNotEmpty)
         .take(16).map((r) => profileById[r.profileId])
         .whereType<SingBoxServerConfig>().toList();
     _recordEvent('SEARCH_COMPLETED checked=$_scanProgress success=$_lastRunSucceeded failed=$_lastRunFailed finalists=${_bestProfiles.length}');
