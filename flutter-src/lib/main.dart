@@ -294,7 +294,7 @@ class _HomeShellState extends State<HomeShell> {
       'outbounds': [{'type': 'block', 'tag': 'block'}],
       'route': {'auto_detect_interface': true, 'final': 'block'},
     });
-    await SingBox.instance.connect(config, applyRules: false);
+    await SingBox.instance.connect(config, applyRules: true);
     _blockModeActive = true;
   }
 
