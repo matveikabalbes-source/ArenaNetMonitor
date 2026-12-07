@@ -558,31 +558,51 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _admin() async {
     final navigator = Navigator.of(context);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final lockValue = await _secure.read(key: 'admin_lock_until');
+    if (!mounted) return;
+    final lockUntil = int.tryParse(lockValue ?? '0') ?? 0;
+    if (lockUntil > now) {
+      _snack('Панель временно заблокирована после неверных попыток');
+      return;
+    }
     final saved = await _secure.read(key: 'admin_password');
     if (!mounted) return;
     final controller = TextEditingController();
     final firstTime = saved == null;
-    final ok = await showDialog<bool>(context: navigator.context, builder: (context) => AlertDialog(
+    final ok = await showDialog<bool>(context: navigator.context, builder: (dialogContext) => AlertDialog(
       backgroundColor: panel,
       title: Text(firstTime ? 'Создать пароль администратора' : 'Вход администратора'),
       content: TextField(controller: controller, obscureText: true, autofocus: true,
         decoration: const InputDecoration(hintText: 'Пароль администратора')),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Отмена')),
-        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Продолжить')),
+        TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Отмена')),
+        FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Продолжить')),
       ],
     ));
+    final entered = controller.text;
+    controller.dispose();
     if (ok != true || !mounted) return;
-    if (controller.text.length < 8) {
-      _snack('Пароль должен содержать не менее 8 символов');
+    if (firstTime && entered.length < 10) {
+      _snack('Создай пароль минимум из 10 символов');
       return;
     }
     if (firstTime) {
-      await _secure.write(key: 'admin_password', value: controller.text);
-    } else if (controller.text != saved) {
-      _snack('Неверный пароль');
+      await _secure.write(key: 'admin_password', value: entered);
+    } else if (entered != saved) {
+      final attempts = (int.tryParse(await _secure.read(key: 'admin_attempts') ?? '0') ?? 0) + 1;
+      if (attempts >= 5) {
+        await _secure.write(key: 'admin_lock_until', value: (DateTime.now().millisecondsSinceEpoch + const Duration(minutes: 15).inMilliseconds).toString());
+        await _secure.delete(key: 'admin_attempts');
+        _snack('Пять неверных попыток. Доступ закрыт на 15 минут');
+      } else {
+        await _secure.write(key: 'admin_attempts', value: attempts.toString());
+        _snack('Неверный пароль');
+      }
       return;
     }
+    await _secure.delete(key: 'admin_attempts');
+    await _secure.delete(key: 'admin_lock_until');
     if (!mounted) return;
     navigator.push(MaterialPageRoute(builder: (_) => AdminPage(
       onAddSubscription: _addSubscription,
