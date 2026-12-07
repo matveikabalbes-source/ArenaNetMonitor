@@ -72,6 +72,7 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<SingBoxConnectionStatus>? _statusSub;
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
   StreamSubscription<List<SingBoxOutboundGroup>>? _groupsSub;
+  StreamSubscription<List<SingBoxConnection>>? _connectionsSub;
   Timer? _searchTimer;
   int _tab = 0;
   bool _busy = false;
@@ -82,6 +83,7 @@ class _HomeShellState extends State<HomeShell> {
   SingBoxConnectionStats? _stats;
   List<SingBoxServerConfig> _profiles = [];
   List<SingBoxOutboundGroup> _groups = [];
+  List<SingBoxConnection> _gameConnections = [];
   bool _notifiedRoute = false;
   bool _manualStop = false;
   List<RouteResult> _results = [];
