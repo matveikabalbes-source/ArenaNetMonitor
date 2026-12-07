@@ -93,6 +93,13 @@ jobs:
           }
           EOF
 
+      - name: Upload app source for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArenaNetMonitor-source
+          path: project/app/src/main
+          if-no-files-found: error
+
       - name: Build debug APK
         working-directory: project
         run: gradle assembleDebug
