@@ -9,7 +9,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:sing_box/sing_box.dart';
-import 'package:share_plus/share_plus.dart';
 
 const orange = Color(0xFFFF6A00);
 const graphite = Color(0xFF202329);
@@ -116,10 +115,6 @@ class _HomeShellState extends State<HomeShell> {
       'NOTE: control-node RTT is not in-game ping or measured game UDP packet loss.',
       'WARP keys, credentials and passwords are excluded.'
     ].join('\\n');
-  }
-  Future<void> _shareSessionReport() async {
-    _recordEvent('Отчёт сформирован');
-    await Share.share(_buildSessionReport(), subject: 'Arena Route VPN — отчёт сессии');
   }
 
   @override
@@ -793,10 +788,10 @@ class _HomeShellState extends State<HomeShell> {
     const SizedBox(height: 8),
     const Text('Состояние VPN, маршрут, результаты проверок, игровые соединения и события. Секретные ключи и пароли не включаются.', style: TextStyle(color: muted)),
     const SizedBox(height: 14),
-    FilledButton.icon(onPressed: _shareSessionReport, icon: const Icon(Icons.share), label: const Text('СФОРМИРОВАТЬ И ОТПРАВИТЬ ОТЧЁТ')),
-    const SizedBox(height: 10),
-    OutlinedButton.icon(onPressed: () => Clipboard.setData(ClipboardData(text: _buildSessionReport())).then((_) => _snack('Отчёт скопирован')),
-      icon: const Icon(Icons.copy), label: const Text('КОПИРОВАТЬ ОТЧЁТ')),
+    FilledButton.icon(onPressed: () {
+      _recordEvent('Отчёт скопирован');
+      Clipboard.setData(ClipboardData(text: _buildSessionReport())).then((_) => _snack('Отчёт скопирован в буфер обмена'));
+    }, icon: const Icon(Icons.copy), label: const Text('СКОПИРОВАТЬ ТЕКСТ ОТЧЁТА')),
     const SizedBox(height: 14),
     Text('Записано событий: ${_sessionEvents.length}', style: const TextStyle(color: muted)),
     Text('Результатов проверки: ${_results.length}', style: const TextStyle(color: muted)),
