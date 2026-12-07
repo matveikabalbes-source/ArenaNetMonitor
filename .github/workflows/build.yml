@@ -21,6 +21,15 @@ jobs:
       - name: Unpack project archive
         run: unzip -o ArenaNetMonitor_v2_fresh.zip -d project
 
+      - name: Inspect app source
+        run: |
+          echo '===== MAIN ACTIVITY ====='
+          cat project/app/src/main/java/com/example/arenanetmonitor/MainActivity.kt
+          echo '===== MONITOR SERVICE ====='
+          cat project/app/src/main/java/com/example/arenanetmonitor/MonitorService.kt
+          echo '===== MANIFEST ====='
+          cat project/app/src/main/AndroidManifest.xml
+
       - name: Fix Kotlin variable types
         run: |
           python3 - <<'PY'
