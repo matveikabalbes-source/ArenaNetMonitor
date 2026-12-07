@@ -137,7 +137,13 @@ class _HomeShellState extends State<HomeShell> {
     }
     final working = group.items.where((item) => item.urlTestDelay != null && item.urlTestDelay! > 0).toList();
     final selected = _firstOrNull(group.items.where((item) => item.tag == group.selected));
-    final updatedResults = group.items.map((item) {\n      final previous = _firstOrNull(_results.where((r) => r.name == item.tag));\n      final delay = item.urlTestDelay ?? previous?.ping ?? 0;\n      return RouteResult(item.tag, delay, item.urlTestDelay != null && item.urlTestDelay! > 0,\n        previous?.message ?? '', jitterMs: previous?.jitterMs ?? 0, lossPercent: previous?.lossPercent ?? 100);\n    }).toList();\n    if (working.isNotEmpty) {
+    final updatedResults = group.items.map((item) {
+      final previous = _firstOrNull(_results.where((r) => r.name == item.tag));
+      final delay = item.urlTestDelay ?? previous?.ping ?? 0;
+      return RouteResult(item.tag, delay, item.urlTestDelay != null && item.urlTestDelay! > 0,
+        previous?.message ?? '', jitterMs: previous?.jitterMs ?? 0, lossPercent: previous?.lossPercent ?? 100);
+    }).toList();
+    if (working.isNotEmpty) {
       setState(() {
         _groups = groups;
         _results = updatedResults;
@@ -163,7 +169,11 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  bool get _connected => _status == SingBoxConnectionStatus.connected;\n  String get _activeRouteName {\n    final group = _firstOrNull(_groups.where((g) => g.items.isNotEmpty));\n    return group?.selected ?? 'AUTO';\n  }
+  bool get _connected => _status == SingBoxConnectionStatus.connected;
+  String get _activeRouteName {
+    final group = _firstOrNull(_groups.where((g) => g.items.isNotEmpty));
+    return group?.selected ?? 'AUTO';
+  }
   String get _statusLabel {
     if (_searching) return 'ПОИСК ТУННЕЛЕЙ';
     switch (_status) {
@@ -551,7 +561,8 @@ class _HomeShellState extends State<HomeShell> {
       style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
     const SizedBox(height: 18),
     _panelCard(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('СОСТОЯНИЕ', style: TextStyle(color: muted, fontSize: 11, fontWeight: FontWeight.bold)),\n      const SizedBox(height: 6), Text('Текущий маршрут: $_activeRouteName', style: const TextStyle(fontWeight: FontWeight.w600)),
+      const Text('СОСТОЯНИЕ', style: TextStyle(color: muted, fontSize: 11, fontWeight: FontWeight.bold)),
+      const SizedBox(height: 6), Text('Текущий маршрут: $_activeRouteName', style: const TextStyle(fontWeight: FontWeight.w600)),
       const SizedBox(height: 10), Text(_message),
       const SizedBox(height: 14),
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
@@ -592,7 +603,8 @@ class _HomeShellState extends State<HomeShell> {
     ..._results.take(100).map((r) => _routeTile(r)),
   ]);
 
-  Widget _routeTile(RouteResult r) => Card(child: ListTile(\n    leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
+  Widget _routeTile(RouteResult r) => Card(child: ListTile(
+    leading: Icon(r.success ? Icons.check_circle : Icons.error_outline, color: r.success ? Colors.greenAccent : Colors.redAccent),
     title: Text(r.name, maxLines: 1, overflow: TextOverflow.ellipsis),
     subtitle: Text(r.success ? 'RTT ${r.ping} мс • jitter ${r.jitterMs} мс • сбои проб ${r.lossPercent.toStringAsFixed(0)}%' : (r.message.isEmpty ? 'Нет ответа' : r.message), maxLines: 1, overflow: TextOverflow.ellipsis),
     trailing: _groups.any((g) => g.selected == r.name) ? const Text('АКТИВЕН', style: TextStyle(color: Colors.greenAccent, fontWeight: FontWeight.bold)) : Text(r.success ? '${r.ping} ms' : '—', style: const TextStyle(fontWeight: FontWeight.bold)),
