@@ -136,6 +136,7 @@ class _HomeShellState extends State<HomeShell> {
   bool _diagnosticsLoaded = false;
   int _lastRunSucceeded = 0;
   int _lastRunFailed = 0;
+  String _lastGameSignature = '';
 
   String _redact(String value) => value
       .replaceAll(RegExp(r'(private[_-]?key|public[_-]?key|password|token|client[_-]?id|secret)\s*[:=]\s*[^,\s]+', caseSensitive: false), r'$1=[REDACTED]')
@@ -151,7 +152,8 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _recordError(String stage, Object error, StackTrace stack) {
-    _recordEvent('ERROR stage=$stage type=${error.runtimeType} message=${_redact(error.toString())}');
+    final code = error is SingBoxException ? error.code.toString() : 'n/a';
+    _recordEvent('ERROR stage=$stage type=${error.runtimeType} code=$code message=${_redact(error.toString())}');
     final lines = stack.toString().split('\n').take(16).join('\n');
     _recordEvent('STACK stage=$stage\n$lines');
   }
@@ -235,9 +237,11 @@ class _HomeShellState extends State<HomeShell> {
     _connectionsSub = SingBox.instance.watchConnections().listen((connections) {
       final game = connections.where((connection) =>
         connection.isActive && (connection.processName?.contains('com.proximabeta.mf.uamo') ?? false)).toList();
-      if (game.length != _gameConnections.length) {
-        final destinations = game.map((c) => c.network + ':' + c.displayDestination).join(',');
-        _recordEvent('GAME_CONNECTIONS count=${game.length} destinations=$destinations');
+      final signature = game.map((c) => c.network + ':' + c.displayDestination).toList()..sort();
+      final nextSignature = signature.join(',');
+      if (nextSignature != _lastGameSignature) {
+        _lastGameSignature = nextSignature;
+        _recordEvent('GAME_NETWORK_STATE connections=${game.length} destinations=$nextSignature');
       }
       if (mounted) setState(() => _gameConnections = game);
     });
@@ -376,7 +380,7 @@ class _HomeShellState extends State<HomeShell> {
           if (mounted) setState(() => _message = 'VPN отключён');
       } catch (e) {
         _recordError('vpn_disconnect', e, StackTrace.current);
-      if (mounted) setState(() => _message = 'Ошибка отключения: $e');
+        if (mounted) setState(() => _message = 'Ошибка отключения: $e');
       } finally {
         if (mounted) setState(() => _busy = false);
       }
@@ -389,7 +393,9 @@ class _HomeShellState extends State<HomeShell> {
       _profiles = await SingBox.instance.getServerConfigs();
       if (_bestProfiles.isEmpty) {
         final profileById = {for (final p in _profiles) p.id: p};
-        _bestProfiles = _results.where((r) => r.success && r.profileId.isNotEmpty)
+        final freshCutoff = DateTime.now().subtract(const Duration(hours: 24));
+        _bestProfiles = _results.where((r) =>
+            r.success && r.profileId.isNotEmpty && r.checkedAt != null && r.checkedAt!.isAfter(freshCutoff))
             .take(16).map((r) => profileById[r.profileId])
             .whereType<SingBoxServerConfig>().toList();
       }
@@ -911,7 +917,9 @@ class _HomeShellState extends State<HomeShell> {
     _profiles = await SingBox.instance.getServerConfigs();
     final profileById = {for (final p in _profiles) p.id: p};
     final freshCutoff = DateTime.now().subtract(const Duration(hours: 24));
-    final candidates = _bestProfiles.isNotEmpty ? _bestProfiles : _results
+    final cachedBest = _bestProfiles.where((p) => profileById.containsKey(p.id))
+        .map((p) => profileById[p.id]!).toList();
+    final candidates = cachedBest.isNotEmpty ? cachedBest : _results
         .where((r) => r.success && r.profileId.isNotEmpty && r.checkedAt != null && r.checkedAt!.isAfter(freshCutoff))
         .take(16).map((r) => profileById[r.profileId])
         .whereType<SingBoxServerConfig>().toList();
@@ -1179,9 +1187,11 @@ class _HomeShellState extends State<HomeShell> {
   Widget _searchPage() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('АВТОМАТИЧЕСКИЙ ПОИСК', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 8),
-    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),
+    const Text('Создаём WARP-профиль и проверяем адреса из расширенного пула Cloudflare, включая свежие DNS-ответы текущего узла.', style: TextStyle(color: muted)),
     const SizedBox(height: 6),
-    const Text('Измерения показывают качество маршрута до контрольного узла. Игровой ping и реальные потери Arena Breakout этим не подменяются.', style: TextStyle(color: muted, fontSize: 12)),
+    const Text('Поиск выбирает ранее не проверенные адреса, затем — самые давно проверенные. 300/975 — число адресов в одном запуске.', style: TextStyle(color: muted, fontSize: 12)),
+    const SizedBox(height: 6),
+    const Text('RTT и сбои — контрольные пробы, а не игровой ping и не реальные потери UDP-пакетов Arena Breakout.', style: TextStyle(color: muted, fontSize: 12)),
     const SizedBox(height: 12),
     SegmentedButton<int>(
       segments: const [
