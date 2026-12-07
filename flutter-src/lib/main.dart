@@ -595,7 +595,6 @@ class _HomeShellState extends State<HomeShell> {
       _message = 'Подготовлено ${selectedEndpoints.length} уникальных адресов. Новых профилей: ${linksToImport.length}';
       _scanProgress = 0;
       _scanTotal = selectedEndpoints.length;
-      _results = [];
       _lastRunSucceeded = 0;
       _lastRunFailed = 0;
     });
@@ -644,14 +643,20 @@ class _HomeShellState extends State<HomeShell> {
         }
         if (mounted) setState(() {
           _scanProgress++;
-          _results.add(RouteResult(
+          final newResult = RouteResult(
             profile.name, result.ping, result.success,
             result.errorMessage ?? (result.success ? '' : 'Нет ответа от контрольного узла'),
             profileId: profile.id, server: profile.server, port: profile.port,
             protocol: profile.protocol, attempts: 1, failures: result.success ? 0 : 1,
             lossPercent: result.success ? 0 : 100,
             checkedAt: DateTime.now(),
-          ));
+          );
+          final oldIndex = _results.indexWhere((r) => r.profileId == profile.id);
+          if (oldIndex >= 0) {
+            _results[oldIndex] = newResult;
+          } else {
+            _results.add(newResult);
+          }
           _results.sort((x, y) {
             if (x.success != y.success) return x.success ? -1 : 1;
             return x.ping.compareTo(y.ping);
@@ -765,13 +770,14 @@ class _HomeShellState extends State<HomeShell> {
       '8.34.70', '8.34.146', '8.35.211', '8.39.125',
       '8.39.204', '8.39.214', '8.47.69',
     ];
-    const hosts = [1, 17, 33, 65, 129];
     const ports = [2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903];
     final endpoints = <String>[];
+    // Walk the full host space of curated Cloudflare prefixes, not five
+    // repeated sample addresses. History rotation chooses never-tested nodes first.
     for (final base in cidrs) {
-      for (final h in hosts) {
+      for (var hostOctet = 1; hostOctet <= 254; hostOctet++) {
         for (final port in ports) {
-          endpoints.add('$base.$h:$port');
+          endpoints.add('$base.$hostOctet:$port');
         }
       }
     }
@@ -814,7 +820,7 @@ class _HomeShellState extends State<HomeShell> {
       _searching = true;
       _scanProgress = 0;
       _scanTotal = _profiles.length;
-      _results = [];
+      _results.removeWhere((r) => r.profileId.isNotEmpty && !_profiles.any((p) => p.id == r.profileId));
       _lastRunSucceeded = 0;
       _lastRunFailed = 0;
       _message = 'Отключаем VPN и проверяем библиотеку без перехвата трафика…';
@@ -836,13 +842,19 @@ class _HomeShellState extends State<HomeShell> {
           if (_manualStop) break;
           final profile = byId[result.serverId];
           if (profile == null) continue;
-          _results.add(RouteResult(
+          final newResult = RouteResult(
             profile.name, result.ping, result.success,
             result.errorMessage ?? (result.success ? '' : 'Нет ответа'),
             profileId: profile.id, server: profile.server, port: profile.port,
             protocol: profile.protocol, attempts: 1, failures: result.success ? 0 : 1,
             lossPercent: result.success ? 0 : 100, checkedAt: DateTime.now(),
-          ));
+          );
+          final oldIndex = _results.indexWhere((r) => r.profileId == profile.id);
+          if (oldIndex >= 0) {
+            _results[oldIndex] = newResult;
+          } else {
+            _results.add(newResult);
+          }
           _endpointHistory['${profile.server}:${profile.port}'] = DateTime.now().millisecondsSinceEpoch;
           _scanProgress++;
           _recordEvent('${result.success ? 'LIBRARY_PROBE_OK' : 'LIBRARY_PROBE_FAIL'} profile=${profile.name} endpoint=${profile.server}:${profile.port} rtt=${result.ping} error=${result.errorMessage ?? ''}');
