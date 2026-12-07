@@ -370,7 +370,7 @@ class _HomeShellState extends State<HomeShell> {
     // Cloudflare responses and secure-storage values may contain folded whitespace or
     // URL-safe Base64. Canonicalize before passing keys into the WireGuard URI parser.
     String cleanBase64(String value) => value
-        .replaceAll(RegExp(r'\\s+'), '')
+        .replaceAll(RegExp(r'\s+'), '')
         .replaceAll('-', '+')
         .replaceAll('_', '/');
     privateKey = cleanBase64(privateKey);
