@@ -415,7 +415,9 @@ class _HomeShellState extends State<HomeShell> {
       '8.39.204', '8.39.214', '8.47.69',
     ];
     const hosts = [1, 17, 33, 65, 129];
-    const basePorts = [2408, 500, 1701, 4500];\n    const extendedPorts = [2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903];\n    final ports = _candidateCount > 300 ? extendedPorts : basePorts;
+    const basePorts = [2408, 500, 1701, 4500];
+    const extendedPorts = [2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903];
+    final ports = _candidateCount > 300 ? extendedPorts : basePorts;
     final ips = <String>[];
     for (final base in cidrs) {
       for (final h in hosts) {
@@ -430,7 +432,10 @@ class _HomeShellState extends State<HomeShell> {
         endpoints.add('$ip:$port');
       }
     }
-    return endpoints.take(_candidateCount).toList();\n  }\n\n  Future<void> _addSubscription() async {
+    return endpoints.take(_candidateCount).toList();
+  }
+
+  Future<void> _addSubscription() async {
     final url = _subscriptionController.text.trim();
     if (url.isEmpty) return;
     setState(() { _busy = true; _message = 'Загружаем список серверов…'; });
@@ -590,7 +595,16 @@ class _HomeShellState extends State<HomeShell> {
   Widget _searchPage() => ListView(padding: const EdgeInsets.all(16), children: [
     Text('АВТОМАТИЧЕСКИЙ ПОИСК', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 8),
-    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),\n    const SizedBox(height: 12),\n    SegmentedButton<int>(\n      segments: const [\n        ButtonSegment(value: 300, label: Text('300 маршрутов')),\n        ButtonSegment(value: 975, label: Text('975 маршрутов')),\n      ],\n      selected: {_candidateCount},\n      onSelectionChanged: (values) => setState(() => _candidateCount = values.first),\n    ),
+    const Text('Создаём бесплатный WARP-профиль и проверяем альтернативные адреса и UDP-порты Cloudflare.', style: TextStyle(color: muted)),
+    const SizedBox(height: 12),
+    SegmentedButton<int>(
+      segments: const [
+        ButtonSegment(value: 300, label: Text('300 маршрутов')),
+        ButtonSegment(value: 975, label: Text('975 маршрутов')),
+      ],
+      selected: {_candidateCount},
+      onSelectionChanged: (values) => setState(() => _candidateCount = values.first),
+    ),
     const SizedBox(height: 16),
     FilledButton.icon(onPressed: _searching || _busy ? null : _startSearch,
       icon: const Icon(Icons.radar), label: Text(_searching ? 'ПОИСК И ПРОВЕРКА…' : 'НАЙТИ БЕСПЛАТНЫЕ ТУННЕЛИ')),
