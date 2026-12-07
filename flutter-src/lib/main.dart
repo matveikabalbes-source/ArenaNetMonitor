@@ -83,6 +83,7 @@ class _HomeShellState extends State<HomeShell> {
   SingBoxConnectionStatus _status = SingBoxConnectionStatus.disconnected;
   SingBoxConnectionStats? _stats;
   List<SingBoxServerConfig> _profiles = [];
+  List<SingBoxServerConfig> _bestProfiles = [];
   List<SingBoxOutboundGroup> _groups = [];
   List<SingBoxConnection> _gameConnections = [];
   bool _notifiedRoute = false;
@@ -258,13 +259,13 @@ class _HomeShellState extends State<HomeShell> {
     setState(() { _busy = true; _message = 'Подключаем VPN…'; });
     try {
       _profiles = await SingBox.instance.getServerConfigs();
-      if (_profiles.isEmpty) {
-        // Let the search run independently so the main power button remains usable
-        // and can cancel discovery immediately.
+      if (_bestProfiles.isEmpty) {
+        // Never connect an unverified or stale library. Search first while the
+        // system VPN is stopped; the user can then connect the measured finalists.
         unawaited(_startSearch());
       } else {
-        await SingBox.instance.connectToServers(_profiles);
-        if (mounted) setState(() => _message = 'VPN подключён');
+        await SingBox.instance.connectToServers(_bestProfiles);
+        if (mounted) setState(() => _message = 'VPN подключён через проверенные маршруты');
       }
     } catch (e) {
       if (mounted) setState(() => _message = 'Не удалось подключиться: $e');
@@ -314,11 +315,15 @@ class _HomeShellState extends State<HomeShell> {
       return;
     }
     _manualStop = false;
-    setState(() { _searching = true; _message = 'Ищем бесплатные WARP-маршруты Cloudflare…'; });
+    setState(() { _searching = true; _scanProgress = 0; _scanTotal = 0; _bestProfiles = []; _message = 'Отключаем VPN перед безопасной проверкой…'; });
     try {
-      // Discovery runs without a fail-closed TUN. The user's internet must remain
-      // available while candidates are being found and tested.
+      // Candidate probing must happen with the Android VPN stopped. sing_box
+      // starts a temporary no-TUN core for pingServers() in this state.
+      if (_status != SingBoxConnectionStatus.disconnected) {
+        await SingBox.instance.disconnect();
+      }
       _blockModeActive = false;
+      if (_manualStop) return;
       await _registerWarpAndScan();
     } catch (e) {
       if (mounted && !_manualStop) setState(() => _message = 'Поиск остановлен с ошибкой: $e');
@@ -448,6 +453,7 @@ class _HomeShellState extends State<HomeShell> {
     final port = split > 0 ? int.tryParse(endpoint.substring(split + 1)) ?? 2408 : 2408;
 
     if (_manualStop) return;
+    final existingIds = (await SingBox.instance.getServerConfigs()).map((p) => p.id).toSet();
     final links = <String>[];
     links.add(_warpLink(privateKey, host, port, peerKey, v4, v6, reserved, 'WARP-default'));
     final candidates = _candidateEndpoints();
@@ -465,10 +471,11 @@ class _HomeShellState extends State<HomeShell> {
     if (_manualStop) return;
     _profiles = await SingBox.instance.getServerConfigs();
     _lastCandidateCount = _candidateCount;
-    final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-')).toList();
+    // Scan only profiles created by this run, not stale WARP entries from older scans.
+    final warpProfiles = _profiles.where((profile) => profile.name.startsWith('WARP-') && !existingIds.contains(profile.id)).toList();
     if (warpProfiles.isEmpty) throw Exception('В библиотеке нет распознанных WARP-профилей');
     _blockModeActive = false;
-    if (mounted) { setState(() { _message = 'Проверяем ${warpProfiles.length} туннелей небольшими партиями…'; _scanProgress = 0; _results = []; }); }
+    if (mounted) { setState(() { _scanTotal = warpProfiles.length; _message = 'Проверяем ${warpProfiles.length} новых кандидатов без включения системного VPN…'; _scanProgress = 0; _results = []; }); }
     final byId = {for (final p in warpProfiles) p.id: p};
     final successful = <SingBoxServerConfig>[];
     // Never load hundreds of WireGuard outbounds into libbox at once.
@@ -476,8 +483,8 @@ class _HomeShellState extends State<HomeShell> {
     for (var start = 0; start < warpProfiles.length; start += 16) {
       if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
       final batch = warpProfiles.skip(start).take(16).toList();
-      await SingBox.instance.connectToServers(batch, waitUntilConnected: false);
-      if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
+      // While disconnected, pingServers() uses a temporary core without Android TUN.
+      // This tests the candidates without hijacking the user's normal internet traffic.
       await for (final result in SingBox.instance.pingServers(batch, concurrency: 2, timeout: const Duration(seconds: 5))) {
         if (_manualStop) break;
         final profile = byId[result.serverId];
@@ -496,7 +503,8 @@ class _HomeShellState extends State<HomeShell> {
     }
     if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
     if (successful.isEmpty) {
-      if (mounted) setState(() { _searching = true; _message = 'Пока нет ответивших узлов. VPN остаётся в защитном режиме, продолжаем поиск.'; });
+      _recordEvent('Search complete: no WARP candidates responded');
+      if (mounted) setState(() { _searching = false; _bestProfiles = []; _message = 'Рабочих узлов не найдено. VPN выключен, обычный интернет не затронут.'; });
       return;
     }
 
@@ -508,6 +516,7 @@ class _HomeShellState extends State<HomeShell> {
       return aPing.compareTo(bPing);
     });
     final finalists = successful.take(16).toList();
+    _bestProfiles = finalists;
     final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
     for (var round = 0; round < 5; round++) {
       if (_manualStop) { await SingBox.instance.disconnect(); _blockModeActive = false; return; }
@@ -538,6 +547,7 @@ class _HomeShellState extends State<HomeShell> {
       return a.jitterMs.compareTo(b.jitterMs);
     });
     _profiles = await SingBox.instance.getServerConfigs();
+    _bestProfiles = finalists;
     _recordEvent('Search complete: ${_scanProgress} checked; ${successful.length} successful');
     if (mounted) setState(() => _message = 'Проверенные маршруты добавлены в автоматический выбор');
   }
