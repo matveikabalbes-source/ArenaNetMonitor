@@ -69,6 +69,7 @@ class _HomeShellState extends State<HomeShell> {
   final _subscriptionController = TextEditingController();
   StreamSubscription<SingBoxConnectionStatus>? _statusSub;
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
+  StreamSubscription<List<SingBoxOutboundGroup>>? _groupsSub;
   Timer? _searchTimer;
   int _tab = 0;
   bool _busy = false;
@@ -78,6 +79,8 @@ class _HomeShellState extends State<HomeShell> {
   SingBoxConnectionStatus _status = SingBoxConnectionStatus.disconnected;
   SingBoxConnectionStats? _stats;
   List<SingBoxServerConfig> _profiles = [];
+  List<SingBoxOutboundGroup> _groups = [];
+  bool _notifiedRoute = false;
   List<RouteResult> _results = [];
   int _scanProgress = 0;
   int _scanTotal = 0;
@@ -91,6 +94,7 @@ class _HomeShellState extends State<HomeShell> {
     _statsSub = SingBox.instance.watchConnectionStats().listen((value) {
       if (mounted) setState(() => _stats = value);
     });
+    _groupsSub = SingBox.instance.watchGroups().listen(_handleGroups);
     _searchTimer = Timer.periodic(const Duration(minutes: 10), (_) {
       if (!mounted || _busy || _searching) return;
       if (_connected) { _checkActiveRoute(); } else { _startSearch(); }
@@ -116,9 +120,43 @@ class _HomeShellState extends State<HomeShell> {
   void dispose() {
     _statusSub?.cancel();
     _statsSub?.cancel();
+    _groupsSub?.cancel();
     _subscriptionController.dispose();
     _searchTimer?.cancel();
     super.dispose();
+  }
+
+  void _handleGroups(List<SingBoxOutboundGroup> groups) {
+    if (!mounted) return;
+    final group = _firstOrNull(groups.where((g) => g.items.isNotEmpty));
+    if (group == null) {
+      setState(() => _groups = groups);
+      return;
+    }
+    final working = group.items.where((item) => item.urlTestDelay != null && item.urlTestDelay! > 0).toList();
+    final selected = _firstOrNull(group.items.where((item) => item.tag == group.selected));
+    if (working.isNotEmpty) {
+      setState(() {
+        _groups = groups;
+        _searching = false;
+        _message = 'Рабочий маршрут: ${selected?.tag ?? group.selected} • ${selected?.urlTestDelay ?? working.first.urlTestDelay} ms';
+      });
+      if (!_notifiedRoute) {
+        _notifiedRoute = true;
+        _notifier.show(4102, 'Arena Route VPN', 'Найден рабочий туннель: ${selected?.tag ?? group.selected}',
+          const NotificationDetails(android: AndroidNotificationDetails(
+            'arena_route_found', 'Найденные туннели',
+            channelDescription: 'Уведомления о найденных и проверенных маршрутах',
+            importance: Importance.high, priority: Priority.high,
+          )));
+      }
+    } else {
+      setState(() {
+        _groups = groups;
+        _searching = true;
+        _message = 'Проверяем доступные туннели Cloudflare…';
+      });
+    }
   }
 
   bool get _connected => _status == SingBoxConnectionStatus.connected;
@@ -318,13 +356,9 @@ class _HomeShellState extends State<HomeShell> {
       if (a.ping != b.ping) return a.ping.compareTo(b.ping);
       return a.jitterMs.compareTo(b.jitterMs);
     });
-    final best = _results.first;
-    final bestProfile = successful.firstWhere((p) => p.name == best.name, orElse: () => successful.first);
-    await SingBox.instance.setActiveServerConfig(bestProfile.id);
-    await SingBox.instance.connectToActiveServer();
+    await SingBox.instance.connectToServers(successful);
     _profiles = await SingBox.instance.getServerConfigs();
-    await _notifier.show(4102, 'Arena Route VPN', 'Найден и подключён маршрут ${best.name} • ${best.ping} ms', const NotificationDetails(android: AndroidNotificationDetails('arena_route_found', 'Найденные туннели', channelDescription: 'Уведомления о найденных и проверенных маршрутах', importance: Importance.high, priority: Priority.high)));
-    if (mounted) setState(() => _message = 'Подключён лучший проверенный маршрут: ${best.name} • ${best.ping} ms');
+    if (mounted) setState(() => _message = 'Проверенные маршруты добавлены в автоматический выбор');
   }
 
   int _averageJitter(List<int> values) {
