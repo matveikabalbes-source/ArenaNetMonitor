@@ -202,7 +202,7 @@ class _HomeShellState extends State<HomeShell> {
         _scanTotal = (summary['scanTotal'] as num?)?.toInt() ?? 0;
         _lastRunSucceeded = (summary['lastRunSucceeded'] as num?)?.toInt() ?? 0;
         _lastRunFailed = (summary['lastRunFailed'] as num?)?.toInt() ?? 0;
-        _candidateCount = (summary['candidateCount'] as num?)?.toInt() ?? 300;
+        _candidateCount = ((summary['candidateCount'] as num?)?.toInt() ?? 24).clamp(1, 24).toInt();
       }
       _diagnosticsLoaded = true;
       _recordEvent('Persistent diagnostics restored: ${_results.length} route results, ${_endpointHistory.length} endpoint timestamps');
@@ -448,7 +448,7 @@ class _HomeShellState extends State<HomeShell> {
             .whereType<SingBoxServerConfig>().toList();
       }
       if (_bestProfiles.isEmpty) {
-        unawaited(_startSearch());
+        unawaited(_startSearch(connectAfterSearch: true));
       } else {
         _recordEvent('VPN_CONNECT_REQUEST verified_profiles=${_bestProfiles.length}');
         await SingBox.instance.connectToServers(_bestProfiles);
@@ -492,7 +492,7 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
-  Future<void> _startSearch({bool force = false}) async {
+  Future<void> _startSearch({bool force = false, bool connectAfterSearch = false}) async {
     if (_searching && !force) return;
     if (_gameConnections.isNotEmpty) {
       if (mounted) setState(() => _message = 'Расширение библиотеки маршрутов применим после завершения игрового трафика');
@@ -523,6 +523,15 @@ class _HomeShellState extends State<HomeShell> {
           setState(() => _message = 'WARP недоступен, а других источников пока нет. Добавь подписку узлов. Ошибка: $e');
         }
       }
+    }
+    if (connectAfterSearch && !_manualStop) {
+      if (_bestProfiles.isNotEmpty) {
+        _recordEvent('AUTO_CONNECT_AFTER_SEARCH candidates=${_bestProfiles.length}');
+        await _connectBest();
+      } else if (mounted) {
+        setState(() => _message = 'Проверка завершена: рабочих узлов нет. VPN не подключён.');
+      }
+    }
     } finally {
       // A scan operation may finish after the first disconnect request. Stop once
       // more here so a late connectToServers completion cannot leave the VPN alive.
