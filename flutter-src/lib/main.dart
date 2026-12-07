@@ -286,7 +286,12 @@ class _HomeShellState extends State<HomeShell> {
 
     // Re-test the 20 fastest candidates five times. This is probe failure rate,
     // not a claim about Arena Breakout's actual UDP packet loss.
-    successful.sort((a, b) {\n      final aPing = _results.firstWhere((r) => r.name == a.name).ping;\n      final bPing = _results.firstWhere((r) => r.name == b.name).ping;\n      return aPing.compareTo(bPing);\n    });\n    final finalists = successful.take(20).toList();
+    successful.sort((a, b) {
+      final aPing = _results.firstWhere((r) => r.name == a.name).ping;
+      final bPing = _results.firstWhere((r) => r.name == b.name).ping;
+      return aPing.compareTo(bPing);
+    });
+    final finalists = successful.take(20).toList();
     final samples = <String, List<int>>{for (final p in finalists) p.id: <int>[]};
     for (var round = 0; round < 5; round++) {
       await for (final result in SingBox.instance.pingServers(
