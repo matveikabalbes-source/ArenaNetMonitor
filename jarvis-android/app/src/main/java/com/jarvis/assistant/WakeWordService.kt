@@ -25,6 +25,8 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var waitingForCommand = false
+    private var pendingSpeech: String? = null
+    private var listening = false
     private val handler = Handler(Looper.getMainLooper())
     private val channelId = "jarvis_listener"
 
@@ -38,47 +40,91 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             Notification.Builder(this, channelId).setContentTitle("JARVIS активен").setContentText("Ожидаю команду «Джарвис»").setSmallIcon(android.R.drawable.ic_btn_speak_now).build()
         else Notification.Builder(this).setContentTitle("JARVIS активен").setContentText("Ожидаю команду").setSmallIcon(android.R.drawable.ic_btn_speak_now).build()
         startForeground(41, notification)
+        publish("Запускаю голосовые системы…")
         tts = TextToSpeech(this, this)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) { speechState(true) }
-            override fun onDone(id: String?) { speechState(false) }
+            override fun onStart(id: String?) { publish("Джарвис отвечает", true) }
+            override fun onDone(id: String?) {
+                publish(if (waitingForCommand) "Скажите команду" else "Ожидаю слово «Джарвис»")
+                restartListening(350)
+            }
             @Deprecated("Deprecated in Java")
-            override fun onError(id: String?) { speechState(false) }
+            override fun onError(id: String?) {
+                publish("Ошибка голосового ответа. Проверьте движок озвучивания")
+                restartListening(700)
+            }
         })
-        if (SpeechRecognizer.isRecognitionAvailable(this)) {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            publish("На устройстве нет службы распознавания речи")
+        } else {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { it.setRecognitionListener(this) }
+            publish("Распознавание запущено. Скажите «Джарвис»")
             listen()
-        } else speak("Распознавание речи недоступно на этом устройстве.")
+        }
     }
 
-    private fun speechState(value: Boolean) {
-        sendBroadcast(Intent(ACTION_SPEECH_STATE).setPackage(packageName).putExtra("speaking", value))
+    private fun publish(message: String, speaking: Boolean = false) {
+        sendBroadcast(Intent(ACTION_SPEECH_STATE).setPackage(packageName)
+            .putExtra("speaking", speaking).putExtra("status", message))
     }
 
     private fun listen() {
+        if (recognizer == null || tts?.isSpeaking == true || listening) return
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+            putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L)
         }
-        try { recognizer?.startListening(intent) } catch (_: Exception) { restartListening(1800) }
+        try {
+            listening = true
+            recognizer?.startListening(intent)
+            publish(if (waitingForCommand) "Слушаю вашу команду…" else "Ожидаю слово «Джарвис»")
+        } catch (e: Exception) {
+            listening = false
+            publish("Не удалось включить микрофон распознавания: ${e.javaClass.simpleName}")
+            restartListening(1800)
+        }
     }
 
     private fun restartListening(delay: Long = 700) {
-        handler.postDelayed({ if (recognizer != null && tts?.isSpeaking != true) listen() else if (recognizer != null) restartListening(500) }, delay)
+        handler.removeCallbacksAndMessages(null)
+        handler.postDelayed({
+            if (recognizer != null && tts?.isSpeaking != true) {
+                listening = false
+                listen()
+            } else if (recognizer != null) restartListening(500)
+        }, delay)
     }
 
     override fun onResults(results: Bundle?) {
-        val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.lowercase(Locale("ru","RU")).orEmpty()
-        if (waitingForCommand) { waitingForCommand = false; speak(answer(phrase)) }
-        else if (phrase.contains("джарвис") || phrase.contains("джервис")) { waitingForCommand = true; speak("Слушаю вас.") }
-        restartListening(if (waitingForCommand) 1300 else 600)
+        listening = false
+        val phrase = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+            ?.firstOrNull()?.lowercase(Locale("ru", "RU")).orEmpty()
+        if (phrase.isBlank()) {
+            publish("Не разобрал речь. Повторите")
+            restartListening(500)
+            return
+        }
+        publish("Распознано: «$phrase»")
+        if (waitingForCommand) {
+            waitingForCommand = false
+            speak(answer(phrase))
+        } else if (phrase.contains("джарвис") || phrase.contains("джервис")) {
+            waitingForCommand = true
+            speak("Слушаю вас.")
+        } else {
+            publish("Слово активации не распознано. Скажите «Джарвис»")
+            restartListening(400)
+        }
     }
 
     private fun answer(command: String): String = when {
-        command.contains("время") -> "Сейчас " + SimpleDateFormat("HH:mm", Locale("ru","RU")).format(Date()) + "."
-        command.contains("дата") || command.contains("число") -> "Сегодня " + SimpleDateFormat("d MMMM yyyy", Locale("ru","RU")).format(Date()) + " года."
+        command.contains("время") -> "Сейчас " + SimpleDateFormat("HH:mm", Locale("ru", "RU")).format(Date()) + "."
+        command.contains("дата") || command.contains("число") -> "Сегодня " + SimpleDateFormat("d MMMM yyyy", Locale("ru", "RU")).format(Date()) + " года."
         command.contains("привет") -> "Здравствуйте, сэр. Рад снова быть полезным."
         command.contains("как дела") -> "Системы в норме. В отличие от некоторых представителей окружающей среды."
         command.contains("стоп") || command.contains("замолчи") -> "Разумеется. Перехожу в режим ожидания."
@@ -86,22 +132,50 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     }
 
     private fun speak(text: String) {
-        if (ttsReady) tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_" + System.currentTimeMillis())
+        if (!ttsReady) {
+            pendingSpeech = text
+            publish("Готовлю голосовой движок…")
+            return
+        }
+        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_" + System.currentTimeMillis())
+        if (result == TextToSpeech.ERROR) {
+            publish("Системный движок не смог произнести ответ")
+            restartListening(700)
+        }
     }
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale("ru","RU"))
+            val result = tts?.setLanguage(Locale("ru", "RU"))
             ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
-            tts?.setPitch(0.82f)
-            tts?.setSpeechRate(0.88f)
-        }
+            if (ttsReady) {
+                tts?.setPitch(0.82f)
+                tts?.setSpeechRate(0.88f)
+                publish("Голосовой движок готов")
+                pendingSpeech?.let { pendingSpeech = null; speak(it) }
+            } else publish("Не установлен русский голосовой пакет. Установите русский язык в настройках синтеза речи")
+        } else publish("Не удалось запустить системный синтез речи")
     }
 
-    override fun onError(error: Int) { restartListening(1500) }
-    override fun onEndOfSpeech() {}
-    override fun onReadyForSpeech(params: Bundle?) {}
-    override fun onBeginningOfSpeech() {}
+    override fun onReadyForSpeech(params: Bundle?) { publish(if (waitingForCommand) "Слушаю вашу команду…" else "Микрофон слушает. Скажите «Джарвис»") }
+    override fun onBeginningOfSpeech() { publish("Слышу речь…") }
+    override fun onEndOfSpeech() { publish("Речь принята, распознаю…") }
+    override fun onError(error: Int) {
+        listening = false
+        val message = when (error) {
+            SpeechRecognizer.ERROR_AUDIO -> "Ошибка аудиозаписи микрофона"
+            SpeechRecognizer.ERROR_CLIENT -> "Сбой клиента распознавания речи"
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Нет разрешения на микрофон"
+            SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Служба распознавания недоступна по сети"
+            SpeechRecognizer.ERROR_NO_MATCH -> "Речь не распознана. Повторите «Джарвис»"
+            SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Служба распознавания занята"
+            SpeechRecognizer.ERROR_SERVER -> "Ошибка сервера распознавания"
+            SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Не услышал речь. Жду слово «Джарвис»"
+            else -> "Ошибка распознавания: $error"
+        }
+        publish(message)
+        restartListening(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800 else 700)
+    }
     override fun onRmsChanged(rmsdB: Float) {}
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -114,7 +188,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         tts?.stop()
         tts?.shutdown()
         tts = null
-        speechState(false)
+        publish("Прослушивание остановлено")
         super.onDestroy()
     }
     override fun onBind(intent: Intent?): IBinder? = null
