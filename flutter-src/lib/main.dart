@@ -418,7 +418,7 @@ class _HomeShellState extends State<HomeShell> {
       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
         _metric('ЗАГРУЗКА', _formatSpeed(_stats?.downloadSpeed ?? 0)),
         _metric('ОТДАЧА', _formatSpeed(_stats?.uploadSpeed ?? 0)),
-        _metric('ТУННЕЛИ', '${_profiles.length}'),
+        _metric('ТУННЕЛИ', '${_profiles.length}'),\n        _metric('СЕССИЯ', _formatDuration(_stats?.duration ?? Duration.zero)),
       ]),
     ])),
     const SizedBox(height: 12),
@@ -463,7 +463,7 @@ class _HomeShellState extends State<HomeShell> {
     Text(title, style: const TextStyle(color: muted, fontSize: 10, fontWeight: FontWeight.bold)),
     const SizedBox(height: 4), Text(value, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
   ]);
-  String _formatSpeed(int value) => value >= 1024*1024 ? '${(value/1024/1024).toStringAsFixed(1)} MB/s' : value >= 1024 ? '${(value/1024).toStringAsFixed(1)} KB/s' : '$value B/s';
+  String _formatSpeed(int value) => value >= 1024*1024 ? '${(value/1024/1024).toStringAsFixed(1)} MB/s' : value >= 1024 ? '${(value/1024).toStringAsFixed(1)} KB/s' : '$value B/s';\n  String _formatDuration(Duration d) => '${d.inHours.toString().padLeft(2, '0')}:${(d.inMinutes % 60).toString().padLeft(2, '0')}:${(d.inSeconds % 60).toString().padLeft(2, '0')}';
 }
 
 class AdminPage extends StatelessWidget {
