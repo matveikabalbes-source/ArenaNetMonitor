@@ -39,10 +39,10 @@ jobs:
               if "<queries>" in s:
                   s = s.replace("<queries>", "<queries>" + package_query, 1)
               else:
-                  s = s.replace("<application", "<queries>" + package_query + "</queries>\\n<application", 1)
+                  s = s.replace("<application", "<queries>" + package_query + "</queries>\n<application", 1)
           all_packages_permission = '<uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />'
           if all_packages_permission not in s:
-              s = s.replace("<application", all_packages_permission + "\\n    <application", 1)
+              s = s.replace("<application", all_packages_permission + "\n    <application", 1)
           if package_query not in s or all_packages_permission not in s:
               raise SystemExit("Arena Breakout package visibility declarations were not added")
           manifest.write_text(s)
