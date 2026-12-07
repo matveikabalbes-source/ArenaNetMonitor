@@ -21,6 +21,7 @@ Future<void> main() async {
     android: SingBoxAndroidOptions(
       notificationTitle: 'Arena Route VPN',
       stopActionTitle: 'Отключить VPN',
+      notificationIcon: 'ic_vpn',
     ),
   ));
   runApp(const ArenaRouteApp());
