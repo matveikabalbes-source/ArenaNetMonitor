@@ -92,6 +92,7 @@ class _HomeShellState extends State<HomeShell> {
   int _scanProgress = 0;
   int _scanTotal = 0;
   int _candidateCount = 300;
+  int _lastCandidateCount = 0;
 
   @override
   void initState() {
@@ -258,8 +259,12 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _startSearch({bool force = false}) async {
     if (_searching && !force) return;
-    if (_connected && _groups.isNotEmpty) {
+    if (_connected && _groups.isNotEmpty && _lastCandidateCount == _candidateCount) {
       await _refreshGroups();
+      return;
+    }
+    if (_connected && _groups.isNotEmpty && _gameConnections.isNotEmpty) {
+      if (mounted) setState(() => _message = 'Расширение библиотеки маршрутов применим после завершения игрового трафика');
       return;
     }
     _manualStop = false;
@@ -382,8 +387,9 @@ class _HomeShellState extends State<HomeShell> {
     if (mounted) setState(() { _message = 'Найдено ${links.length} кандидатов. Добавляем в библиотеку…'; _scanTotal = links.length; });
     final imported = await SingBox.instance.importServerConfigs(links.join('\n'));
     _profiles = await SingBox.instance.getServerConfigs();
+    _lastCandidateCount = _candidateCount;
     if (imported.isEmpty) throw Exception('Движок не принял конфигурации WARP');
-    await SingBox.instance.connectToServers(imported, waitUntilConnected: false);
+    await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
     _blockModeActive = false;
     if (mounted) { setState(() { _message = 'Проверяем ${imported.length} туннелей через активную URL-test группу…'; _scanProgress = 0; _results = []; }); }
     final byId = {for (final p in imported) p.id: p};
