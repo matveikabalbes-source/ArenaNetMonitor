@@ -239,7 +239,7 @@ class _HomeShellState extends State<HomeShell> {
       await for (final result in SingBox.instance.pingServers(batch, concurrency: 4, timeout: const Duration(seconds: 6))) {
         final profile = byId[result.serverId];
         if (profile != null) {
-          if (result.success) successful.add(profile);
+          if (result.success) { successful.add(profile); }
           if (mounted) setState(() {
             _scanProgress++;
             _results.add(RouteResult(profile.name, result.ping, result.success, result.errorMessage ?? ''));
