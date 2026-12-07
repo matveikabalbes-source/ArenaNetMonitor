@@ -299,7 +299,7 @@ class _DashboardState extends State<Dashboard> {
         title: const Row(children: [
           Icon(Icons.radar, color: _orange),
           SizedBox(width: 10),
-          Text('ARENA ROUTE', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2)),
+          Text('ARENA ROUTE  •  v1', style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: 1.2)),
         ]),
         actions: [
           IconButton(onPressed: _busy ? null : _importProfiles, icon: const Icon(Icons.add_link), tooltip: 'Добавить маршруты'),
