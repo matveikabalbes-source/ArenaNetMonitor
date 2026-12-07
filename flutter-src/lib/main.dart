@@ -110,6 +110,7 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<SingBoxLogEntry>? _logsSub;
   Timer? _searchTimer;
   Timer? _diagnosticSaveTimer;
+  Timer? _diagnosticSaveTimer;
   int _tab = 0;
   bool _busy = false;
   bool _initialized = false;
@@ -780,64 +781,6 @@ class _HomeShellState extends State<HomeShell> {
     _recordEvent('ENDPOINT_POOL total=${endpoints.length} never_or_oldest_first=${chosen.length}');
     return chosen;
   }
-  int _averageJitter(List<int> values) {
-    if (values.length < 2) return 999999;
-    var total = 0;
-    for (var i = 1; i < values.length; i++) { total += (values[i] - values[i - 1]).abs(); }
-    return (total / (values.length - 1)).round();
-  }
-
-  String _cidr(String value, int bits) {
-    if (value.isEmpty) return '';
-    return value.contains('/') ? value : '$value/$bits';
-  }
-
-  String _warpLink(String priv, String host, int port, String peer, String v4, String v6, List<int> reserved, String name) {
-    final addresses = [v4, if (v6.isNotEmpty) v6].join(',');
-    final params = <String, String>{
-      'publickey': peer,
-      'address': addresses,
-      'allowedips': '0.0.0.0/0,::/0',
-      'mtu': '1280',
-      'reserved': reserved.join(','),
-      'keepalive': '25',
-    };
-    // Base64 '+' must never be interpreted as a space by URI form decoders.
-    // Encode key material explicitly before assembling the WireGuard URI.
-    final query = params.entries.map((entry) =>
-      '${Uri.encodeQueryComponent(entry.key)}=${Uri.encodeQueryComponent(entry.value)}'
-    ).join('&');
-    return 'wireguard://${Uri.encodeComponent(priv)}@${host}:${port}?${query}#${Uri.encodeComponent(name)}';
-  }
-
-  List<String> _candidateEndpoints() {
-    const cidrs = [
-      '162.159.192', '162.159.193', '162.159.195', '188.114.96',
-      '188.114.97', '188.114.98', '188.114.99', '8.6.112',
-      '8.34.70', '8.34.146', '8.35.211', '8.39.125',
-      '8.39.204', '8.39.214', '8.47.69',
-    ];
-    const hosts = [1, 17, 33, 65, 129];
-    const basePorts = [2408, 500, 1701, 4500];
-    const extendedPorts = [2408, 500, 1701, 4500, 854, 859, 864, 878, 880, 890, 891, 894, 903];
-    final ports = _candidateCount > 300 ? extendedPorts : basePorts;
-    final ips = <String>[];
-    for (final base in cidrs) {
-      for (final h in hosts) {
-        ips.add('$base.$h');
-        if (ips.length == 75) break;
-      }
-      if (ips.length == 75) break;
-    }
-    final endpoints = <String>[];
-    for (final ip in ips) {
-      for (final port in ports) {
-        endpoints.add('$ip:$port');
-      }
-    }
-    return endpoints.take(_candidateCount).toList();
-  }
-
   Future<void> _addSubscription() async {
     final url = _subscriptionController.text.trim();
     if (url.isEmpty) return;
