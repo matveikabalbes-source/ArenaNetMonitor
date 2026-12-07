@@ -24,10 +24,15 @@ jobs:
           rm -rf /tmp/arena_route_vpn/test
           python3 - <<'PY'
           from pathlib import Path
+          import shutil
           manifest = Path("/tmp/arena_route_vpn/android/app/src/main/AndroidManifest.xml")
           s = manifest.read_text()
           s = s.replace('android:label="routevpn"', 'android:label="Arena Route VPN"')
           manifest.write_text(s)
+          icon_source = Path("flutter-src/android-res/drawable/ic_vpn.xml")
+          icon_target = Path("/tmp/arena_route_vpn/android/app/src/main/res/drawable")
+          icon_target.mkdir(parents=True, exist_ok=True)
+          shutil.copy2(icon_source, icon_target / "ic_vpn.xml")
           gradle = Path("/tmp/arena_route_vpn/android/app/build.gradle.kts")
           if gradle.exists():
               s = gradle.read_text().replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
@@ -48,7 +53,7 @@ jobs:
         run: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
       - name: Build debug APK
         working-directory: /tmp/arena_route_vpn
-        run: flutter build apk --debug
+        run: flutter build apk --debug --target-platform android-arm,android-arm64
       - uses: actions/upload-artifact@v4
         with:
           name: Arena-Route-VPN-debug
