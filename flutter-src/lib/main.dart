@@ -137,6 +137,7 @@ class _HomeShellState extends State<HomeShell> {
   int _lastRunSucceeded = 0;
   int _lastRunFailed = 0;
   String _lastGameSignature = '';
+  String? _pinnedProfileId;
 
   String _redact(String value) => value
       .replaceAll(RegExp(r'(private[_-]?key|public[_-]?key|password|token|client[_-]?id|secret|uuid|authorization|api[_-]?key|access[_-]?key|refresh[_-]?token|bearer)\s*[:=]\s*[^,\s]+', caseSensitive: false), r'$1=[REDACTED]')
@@ -288,6 +289,12 @@ class _HomeShellState extends State<HomeShell> {
       // Only the app's small control-plane requests bypass the tunnel so it can discover a replacement when all VPN nodes fail.
       await SingBox.instance.addAppToBypass('com.arena.routevpn');
       _profiles = await SingBox.instance.getServerConfigs();
+      _pinnedProfileId = await _secure.read(key: 'arena_pinned_profile_id');
+      if (_pinnedProfileId != null && !_profiles.any((p) => p.id == _pinnedProfileId)) {
+        _recordEvent('PINNED_PROFILE_MISSING id=$_pinnedProfileId');
+        _pinnedProfileId = null;
+        await _secure.delete(key: 'arena_pinned_profile_id');
+      }
       await _loadDiagnostics();
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Библиотека пуста — нажми кнопку поиска' : 'Библиотека: ${_profiles.length} туннелей'; }); }
       // Do not silently establish a VPN tunnel during app startup.
@@ -412,7 +419,12 @@ class _HomeShellState extends State<HomeShell> {
     setState(() { _busy = true; _message = 'Подключаем VPN…'; });
     try {
       _profiles = await SingBox.instance.getServerConfigs();
-      if (_bestProfiles.isEmpty) {
+      final pinned = _pinnedProfileId == null ? null : _firstOrNull(_profiles.where((p) => p.id == _pinnedProfileId));
+      if (pinned != null) {
+        _recordEvent('VPN_CONNECT_PINNED profile=${pinned.name} id=${pinned.id}');
+        await SingBox.instance.connectToServers([pinned]);
+        if (mounted) setState(() => _message = 'Подключено через закреплённый маршрут: ${pinned.name}');
+      } else if (_bestProfiles.isEmpty) {
         final profileById = {for (final p in _profiles) p.id: p};
         final freshCutoff = DateTime.now().subtract(const Duration(hours: 24));
         _bestProfiles = _results.where((r) =>
@@ -949,6 +961,33 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  Future<void> _pinRoute(RouteResult route) async {
+    final profile = _firstOrNull(_profiles.where((p) => p.id == route.profileId));
+    if (profile == null || !route.success) {
+      _snack('Закрепить можно только существующий профиль с успешной проверкой');
+      return;
+    }
+    if (_gameConnections.isNotEmpty && _pinnedProfileId != profile.id) {
+      _snack('Сначала заверши игровую сессию. Активный маршрут не переключаем во время игры.');
+      return;
+    }
+    _pinnedProfileId = profile.id;
+    await _secure.write(key: 'arena_pinned_profile_id', value: profile.id);
+    _recordEvent('ROUTE_PINNED name=${profile.name} endpoint=${profile.server}:${profile.port} control_rtt=${route.ping}ms');
+    await _persistDiagnostics();
+    if (mounted) setState(() => _message = 'Закреплён маршрут ${profile.name}. Автопоиск больше не заменит его.');
+    _snack('Маршрут закреплён. Для отмены выбери «Снять закрепление».');
+  }
+
+  Future<void> _unpinRoute() async {
+    final oldId = _pinnedProfileId;
+    _pinnedProfileId = null;
+    await _secure.delete(key: 'arena_pinned_profile_id');
+    _recordEvent('ROUTE_UNPINNED id=${oldId ?? 'none'}');
+    await _persistDiagnostics();
+    if (mounted) setState(() => _message = 'Закрепление снято. Автоматический выбор снова разрешён.');
+  }
+
   Future<void> _connectBest() async {
     if (_gameConnections.isNotEmpty) {
       _snack('Маршрут не меняем во время игрового трафика');
@@ -1062,7 +1101,7 @@ class _HomeShellState extends State<HomeShell> {
       appBar: AppBar(title: const Text('ARENA ROUTE', style: TextStyle(fontWeight: FontWeight.w900, letterSpacing: 1.4))),
       body: !_initialized ? const Center(child: CircularProgressIndicator(color: orange)) :
         IndexedStack(index: _tab, children: [
-          _home(), _library(), _searchPage(), _reportPage(),
+          _home(), _library(), _reportPage(),
         ]),
       bottomNavigationBar: NavigationBar(
         backgroundColor: panel, indicatorColor: orange.withValues(alpha: .2),
@@ -1070,7 +1109,6 @@ class _HomeShellState extends State<HomeShell> {
         destinations: const [
           NavigationDestination(icon: Icon(Icons.power_settings_new), label: 'VPN'),
           NavigationDestination(icon: Icon(Icons.storage), label: 'Библиотека'),
-          NavigationDestination(icon: Icon(Icons.radar), label: 'Поиск'),
           NavigationDestination(icon: Icon(Icons.receipt_long), label: 'Отчёт'),
         ],
       ),
@@ -1161,7 +1199,14 @@ class _HomeShellState extends State<HomeShell> {
   ]);
 
   Widget _library() => ListView(padding: const EdgeInsets.all(16), children: [
-    Text('БИБЛИОТЕКА ТУННЕЛЕЙ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+    Text('БИБЛИОТЕКА МАРШРУТОВ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
+    const SizedBox(height: 10),
+    if (_pinnedProfileId != null) Card(color: const Color(0xFF24352B), child: ListTile(
+      leading: const Icon(Icons.push_pin, color: Colors.greenAccent),
+      title: const Text('ЗАКРЕПЛЁННЫЙ МАРШРУТ'),
+      subtitle: Text(_profiles.where((p) => p.id == _pinnedProfileId).isEmpty ? 'Профиль не найден' : '${_profiles.firstWhere((p) => p.id == _pinnedProfileId).name} • ${_profiles.firstWhere((p) => p.id == _pinnedProfileId).server}:${_profiles.firstWhere((p) => p.id == _pinnedProfileId).port}'),
+      trailing: TextButton(onPressed: _unpinRoute, child: const Text('СНЯТЬ')),
+    )),
     const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
     const SizedBox(height: 6),
     const Text('RTT и сбои — контрольные HTTP-пробы через туннель, не игровой ping и не потери игровых UDP-пакетов.', style: TextStyle(color: muted, fontSize: 12)),
@@ -1307,6 +1352,7 @@ class _HomeShellState extends State<HomeShell> {
             tooltip: 'Действия с узлом',
             onSelected: (action) {
               switch (action) {
+                case 'pin': unawaited(_pinRoute(r)); break;
                 case 'details': _showRouteDetails(r); break;
                 case 'recheck': unawaited(_recheckRoute(r)); break;
                 case 'copy': _copyRouteReport(r); break;
@@ -1314,8 +1360,9 @@ class _HomeShellState extends State<HomeShell> {
                 case 'delete': unawaited(_removeRoute(r)); break;
               }
             },
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'details', child: Text('Подробности')),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'pin', child: Text(_pinnedProfileId == r.profileId ? 'Уже закреплён' : 'Закрепить маршрут')),
+              const PopupMenuItem(value: 'details', child: Text('Подробности')),
               PopupMenuItem(value: 'recheck', child: Text('Проверить ещё раз (5 проб)')),
               PopupMenuItem(value: 'copy', child: Text('Скопировать отчёт узла')),
               PopupMenuItem(value: 'connect', child: Text('Подключиться через узел')),
