@@ -424,7 +424,7 @@ class _DashboardState extends State<Dashboard> {
       'Game ping baseline entered by user: ${_baselineGamePing ?? 'not set'} ms',
       'Pinned profile: ${_pinnedProfileId ?? 'none'}',
       'Precheck results (proxy URL test, NOT game ping):',
-      _probeResults.entries.map((e) => '${e.key}: ${e.value.success ? '${e.value.ping} ms' : 'FAILED ${e.value.errorMessage ?? ''}'}').join('\\n'),
+      _probeResults.entries.map((e) => '${e.key}: ${e.value.success ? '${e.value.ping} ms' : 'FAILED ${e.value.errorMessage ?? ''}'}').join('\n'),
       'Observed unique game destinations: ${_observedDestinations.length}',
       'VPN interface totals: upload=${_stats?.uploadTotal ?? 0}; download=${_stats?.downloadTotal ?? 0}',
       'OBSERVED GAME DESTINATIONS:',
@@ -689,5 +689,6 @@ class _DashboardState extends State<Dashboard> {
 extension _FirstOrNull<T> on Iterable<T> {
   T? get firstOrNull {
     final iterator = this.iterator;
-    return iterator.moveNext() ? iterator.current : null;\n  }
+    return iterator.moveNext() ? iterator.current : null;
+  }
 }
