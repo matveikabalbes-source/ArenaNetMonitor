@@ -18,6 +18,7 @@ class GameEventAnalyzer(private val outputDir: File) {
     private var busy = false
     private var lastState = "UNKNOWN"
     private var lastEventAt = 0L
+    private var lastSampleAt = 0L
     private val logFile: File by lazy {
         outputDir.mkdirs()
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
@@ -40,6 +41,11 @@ class GameEventAnalyzer(private val outputDir: File) {
                     val normalized = text.lowercase(Locale.US)
                     val state = classifyState(normalized)
                     val marker = classifyMarker(normalized)
+                    // Periodic samples distinguish empty OCR from unrecognized visible text.
+                    if (elapsed - lastSampleAt >= 5_000L) {
+                        append(wall, elapsed, "OCR_SAMPLE", state, text)
+                        lastSampleAt = elapsed
+                    }
                     if (state != lastState) {
                         append(wall, elapsed, "STATE_CHANGE", state, text)
                         lastState = state
@@ -48,6 +54,9 @@ class GameEventAnalyzer(private val outputDir: File) {
                         append(wall, elapsed, marker, state, text)
                         lastEventAt = elapsed
                     }
+                }
+                .addOnFailureListener { error ->
+                    append(wall, elapsed, "OCR_ERROR", "PROCESSING_FAILED", error.javaClass.simpleName)
                 }
                 .addOnCompleteListener {
                     ownedBitmap.recycle()
