@@ -340,6 +340,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _admin() async {
+    final navigator = Navigator.of(context);
     final saved = await _secure.read(key: 'admin_password');
     final controller = TextEditingController();
     final firstTime = saved == null;
@@ -432,7 +433,8 @@ class _HomeShellState extends State<HomeShell> {
     Text('БИБЛИОТЕКА ТУННЕЛЕЙ', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
     const SizedBox(height: 6), Text('Сохранено профилей: ${_profiles.length}', style: const TextStyle(color: muted)),
     const SizedBox(height: 14),
-    FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),\n    if (_results.any((r) => r.success)) OutlinedButton.icon(onPressed: _busy ? null : _connectBest, icon: const Icon(Icons.flash_on), label: const Text('ПОДКЛЮЧИТЬ ЛУЧШИЙ МАРШРУТ')),
+    FilledButton.icon(onPressed: _busy ? null : _scanLibrary, icon: const Icon(Icons.speed), label: const Text('ПРОВЕРИТЬ И ОТСОРТИРОВАТЬ')),
+    if (_results.any((r) => r.success)) OutlinedButton.icon(onPressed: _busy ? null : _connectBest, icon: const Icon(Icons.flash_on), label: const Text('ПОДКЛЮЧИТЬ ЛУЧШИЙ МАРШРУТ')),
     const SizedBox(height: 12),
     ..._results.take(100).map((r) => _routeTile(r)),
     if (_results.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Пока нет результатов проверки. Запусти поиск туннелей.', textAlign: TextAlign.center, style: TextStyle(color: muted))),
