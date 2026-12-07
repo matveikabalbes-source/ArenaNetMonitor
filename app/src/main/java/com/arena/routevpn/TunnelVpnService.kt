@@ -7,7 +7,6 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import android.net.VpnService
 
 /**
@@ -22,12 +21,17 @@ class TunnelVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
             .setSmallIcon(android.R.drawable.stat_sys_warning)
             .setContentTitle("Arena Route VPN")
             .setContentText("Поиск туннелей — подключение ещё не установлено")
             .setOngoing(true)
-            .setOnlyAlertOnce(true)
             .build()
         startForeground(NOTIFICATION_ID, notification)
         return Service.START_STICKY
