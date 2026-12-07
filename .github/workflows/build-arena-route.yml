@@ -31,6 +31,13 @@ jobs:
           gradle = Path("/tmp/arena_route_vpn/android/app/build.gradle.kts")
           if gradle.exists():
               s = gradle.read_text().replace("minSdk = flutter.minSdkVersion", "minSdk = 24")
+              if "isCoreLibraryDesugaringEnabled" not in s:
+                  s = s.replace("compileOptions {", "compileOptions {\\n        isCoreLibraryDesugaringEnabled = true", 1)
+              if "coreLibraryDesugaring(" not in s:
+                  if "dependencies {" in s:
+                      s = s.replace("dependencies {", 'dependencies {\\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")', 1)
+                  else:
+                      s += '\\ndependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5") }\\n'
               gradle.write_text(s)
           PY
       - name: Resolve dependencies
