@@ -223,35 +223,6 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    private fun refreshTechnicalReport() {
-        val dir = File(getExternalFilesDir(null), "reports")
-        val report = dir.listFiles()?.filter { it.extension.equals("csv", true) }?.maxByOrNull { it.lastModified() }
-        if (report == null) { latestRawReport = "ОТЧЁТ НЕ НАЙДЕН. Сначала запусти диагностику и останови её после игры."; technicalText.text = latestRawReport; return }
-        val raw = try { report.readText() } catch (e: Exception) { "Ошибка чтения CSV: ${e.message}" }
-        val capturesDir = File(getExternalFilesDir(null), "captures")
-        val captures = capturesDir.listFiles()?.count { it.extension.equals("jpg", true) } ?: 0
-        latestRawReport = "ARENA NET MONITOR — TECHNICAL EXPORT\nФайл: ${report.name}\nРазмер: ${report.length()} bytes\nСохранено кадров: $captures\nПакет игры: $gamePackage\nВАЖНО: DNS/TCP — контрольные проверки, не игровой ping и не измерение потери игровых пакетов.\nЗахват экрана пока сохраняет кадры периодически и не распознаёт попадания автоматически.\n=== RAW CSV ===\n$raw\n=== END ===\n"
-        technicalText.text = latestRawReport
-    }
-
-    private fun copyTechnicalReport() {
-        refreshTechnicalReport()
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Arena Net Monitor report", latestRawReport))
-        Toast.makeText(this, "Технический отчёт скопирован", Toast.LENGTH_LONG).show()
-    }
-
-    private fun saveTechnicalReport() {
-        refreshTechnicalReport()
-        pendingExportText = latestRawReport
-        val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TITLE, "ArenaNetMonitor_technical_report.txt")
-        }
-        startActivityForResult(intent, exportRequest)
-    }
-
     private fun saveFullPackage() {
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
@@ -287,15 +258,6 @@ class MainActivity : Activity() {
         } ?: throw IllegalStateException("Не удалось открыть файл для записи")
     }
 
-    private fun shareTechnicalReport() {
-        refreshTechnicalReport()
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Arena Net Monitor — технический отчёт")
-            putExtra(Intent.EXTRA_TEXT, latestRawReport)
-        }
-        startActivity(Intent.createChooser(send, "Отправить технический отчёт"))
-    }
     private fun refreshTechnicalReport() {
         val base = getExternalFilesDir(null)
         val reports = File(base, "reports")
