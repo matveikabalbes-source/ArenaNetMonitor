@@ -22,6 +22,8 @@ jobs:
         run: unzip -o ArenaNetMonitor_v2_fresh.zip -d project
       - name: Install v2 sources and configure independent app identity
         run: |
+          rm -rf project/app/src/main/java/com/example/arenanetmonitor
+          rm -rf project/app/src/main/java/com/example/arenanetmonitor2
           mkdir -p project/app/src/main/java/com/example/arenanetmonitor2
           cp app-src-v2/*.kt project/app/src/main/java/com/example/arenanetmonitor2/
           python3 - <<'PY'
@@ -31,9 +33,6 @@ jobs:
           s = p.read_text()
           perms = [
             "android.permission.PACKAGE_USAGE_STATS",
-            "android.permission.FOREGROUND_SERVICE",
-            "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
-            "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION",
             "android.permission.INTERNET",
             "android.permission.ACCESS_NETWORK_STATE",
             "android.permission.ACCESS_WIFI_STATE"
@@ -45,9 +44,6 @@ jobs:
           if "<queries>" not in s:
             s = s.replace("<application", '    <queries>\\n        <package android:name="com.proximabeta.mf.uamo" />\\n    </queries>\\n    <application', 1)
           s = re.sub(r'android:label="[^"]*"', 'android:label="Arena Net Monitor 2"', s, count=1)
-          if 'android:name=".CaptureService"' not in s:
-            s = s.replace("</application>", '        <service android:name=".CaptureService" android:exported="false" android:foregroundServiceType="mediaProjection" />\\n    </application>')
-          s = re.sub(r'(<service[^>]*android:name="[^"]*MonitorService"[^>]*)(/?>)', r'\\1 android:foregroundServiceType="dataSync"\\2', s, count=1)
           p.write_text(s)
           print(s)
           PY
