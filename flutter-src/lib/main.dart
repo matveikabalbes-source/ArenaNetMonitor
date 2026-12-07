@@ -122,13 +122,13 @@ class _HomeShellState extends State<HomeShell> {
       await _notifier.initialize(const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
       await _notifier.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
       await SingBox.instance.requestNotificationPermission();
-      await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true, startOnBoot: true, allowBypass: false));
+      await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: false, startOnBoot: false, allowBypass: false));
       // Only the app's small control-plane requests bypass the tunnel so it can discover a replacement when all VPN nodes fail.
       await SingBox.instance.addAppToBypass('com.arena.routevpn');
       _profiles = await SingBox.instance.getServerConfigs();
       if (mounted) { setState(() { _initialized = true; _message = _profiles.isEmpty ? 'Туннели не найдены — запускаем поиск' : 'Библиотека: ${_profiles.length} туннелей'; }); }
-      if (_profiles.isEmpty) { await _startSearch(); }
-      else if (!_connected) { await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false); }
+      // Do not silently establish a VPN tunnel during app startup.
+      // The user controls connection exclusively with the main power button.
     } catch (e) {
       if (mounted) setState(() { _initialized = true; _message = 'Ошибка запуска: $e'; });
     }
@@ -203,24 +203,37 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _toggleVpn() async {
     if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      if (_connected || _status == SingBoxConnectionStatus.connecting) {
+    // A second press always means STOP, including while route discovery is running.
+    if (_connected || _searching ||
+        _status == SingBoxConnectionStatus.connecting ||
+        _status == SingBoxConnectionStatus.disconnecting) {
+      _manualStop = true;
+      _notifiedRoute = false;
+      setState(() { _busy = true; _searching = false; _message = 'Отключаем VPN…'; });
+      try {
         await SingBox.instance.disconnect();
-        _manualStop = true;
-        _notifiedRoute = false;
-        setState(() { _searching = false; _message = 'VPN отключён'; });
+        _blockModeActive = false;
+        if (mounted) setState(() => _message = 'VPN отключён');
+      } catch (e) {
+        if (mounted) setState(() => _message = 'Ошибка отключения: $e');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
+
+    _manualStop = false;
+    setState(() { _busy = true; _message = 'Подключаем VPN…'; });
+    try {
+      _profiles = await SingBox.instance.getServerConfigs();
+      if (_profiles.isEmpty) {
+        await _startSearch();
       } else {
-        _profiles = await SingBox.instance.getServerConfigs();
-        if (_profiles.isEmpty) {
-          await _startSearch();
-        } else {
-          await SingBox.instance.connectToServers(_profiles);
-          setState(() => _message = 'Подключён лучший проверенный маршрут');
-        }
+        await SingBox.instance.connectToServers(_profiles);
+        if (mounted) setState(() => _message = 'VPN подключён');
       }
     } catch (e) {
-      setState(() => _message = 'Не удалось подключиться: $e');
+      if (mounted) setState(() => _message = 'Не удалось подключиться: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -272,8 +285,8 @@ class _HomeShellState extends State<HomeShell> {
       if (!_connected) await _startBlockMode();
       await _registerWarpAndScan();
     } catch (e) {
-      if (!_connected) { try { await _startBlockMode(); } catch (_) {} }
-      if (mounted) setState(() => _message = 'Поиск продолжается. Последняя ошибка: $e');
+      if (!_manualStop && !_connected) { try { await _startBlockMode(); } catch (_) {} }
+      if (mounted && !_manualStop) setState(() => _message = 'Поиск остановлен с ошибкой: $e');
     } finally {
       if (mounted && _connected && _groups.any((g) => g.items.any((item) => item.urlTestDelay != null && item.urlTestDelay! > 0))) {
         setState(() => _searching = false);
