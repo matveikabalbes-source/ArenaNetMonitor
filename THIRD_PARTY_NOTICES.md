@@ -59,3 +59,11 @@ licensed under GPL-3.0-or-later:
   `SingBoxPlatformInterface.swift`
 
 Each of these files names its origin in its header.
+
+
+## Cloudflare WARP endpoint data
+
+The candidate IPv4 CIDR blocks and WireGuard UDP port presets used by the route scanner are based on the publicly available endpoint manifest in Leadaxe/LxBox:
+https://github.com/Leadaxe/LxBox/blob/main/app/assets/warp_endpoints.json
+
+Only endpoint data is referenced; Arena Route VPN is not affiliated with Cloudflare or LxBox. Cloudflare WARP remains a third-party service subject to its own terms and policies.
