@@ -509,6 +509,9 @@ class _HomeShellState extends State<HomeShell> {
     try {
       final sub = await SingBox.instance.addSubscription(url, name: 'Публичный источник');
       _profiles = await SingBox.instance.getServerConfigs();
+      if (_gameConnections.isEmpty && _profiles.isNotEmpty) {
+        await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
+      }
       setState(() => _message = 'Добавлено серверов: ${sub.serverCount}. Всего в библиотеке: ${_profiles.length}');
       _subscriptionController.clear();
     } catch (e) {
@@ -519,10 +522,12 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _scanLibrary() async {
+    if (_gameConnections.isNotEmpty) { _snack('Проверку всех маршрутов отложили до выхода из игры, чтобы не переключать туннель в матче'); return; }
     _profiles = await SingBox.instance.getServerConfigs();
     if (_profiles.isEmpty) { await _startSearch(); return; }
     setState(() { _busy = true; _scanProgress = 0; _scanTotal = _profiles.length; _results = []; _message = 'Проверяем библиотеку…'; });
     try {
+      await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
       for (var start = 0; start < _profiles.length; start += 64) {
         final batch = _profiles.skip(start).take(64).toList();
         await for (final result in SingBox.instance.pingServers(batch, concurrency: 6, timeout: const Duration(seconds: 6))) {
@@ -547,13 +552,10 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _connectBest() async {
+    if (_gameConnections.isNotEmpty) { _snack('Маршрут не меняем во время игрового трафика'); return; }
     _profiles = await SingBox.instance.getServerConfigs();
-    final best = _firstOrNull(_results.where((r) => r.success));
-    if (best == null) { await _scanLibrary(); return; }
-    final profile = _firstOrNull(_profiles.where((p) => p.name == best.name));
-    if (profile == null) return;
-    await SingBox.instance.setActiveServerConfig(profile.id);
-    await SingBox.instance.connectToActiveServer();
+    if (_profiles.isEmpty) { await _startSearch(); return; }
+    await SingBox.instance.connectToServers(_profiles, waitUntilConnected: false);
   }
 
   Future<void> _admin() async {
