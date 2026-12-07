@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:cryptography/cryptography.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:sing_box/sing_box.dart';
 
@@ -61,6 +62,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   final _secure = const FlutterSecureStorage();
+  final _notifier = FlutterLocalNotificationsPlugin();
   final _subscriptionController = TextEditingController();
   StreamSubscription<SingBoxConnectionStatus>? _statusSub;
   StreamSubscription<SingBoxConnectionStats>? _statsSub;
@@ -90,6 +92,8 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _load() async {
     try {
+      await _notifier.initialize(const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+      await _notifier.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()?.requestNotificationsPermission();
       await SingBox.instance.requestNotificationPermission();
       await SingBox.instance.saveSettings(const SingBoxSettings(autoConnectOnStart: true));
       _profiles = await SingBox.instance.getServerConfigs();
@@ -232,6 +236,7 @@ class _HomeShellState extends State<HomeShell> {
     await SingBox.instance.setActiveServerConfig(bestProfile.id);
     await SingBox.instance.connectToActiveServer();
     _profiles = await SingBox.instance.getServerConfigs();
+    await _notifier.show(4102, 'Arena Route VPN', 'Найден и подключён маршрут ${best.name} • ${best.ping} ms', const NotificationDetails(android: AndroidNotificationDetails('arena_route_found', 'Найденные туннели', channelDescription: 'Уведомления о найденных и проверенных маршрутах', importance: Importance.high, priority: Priority.high)));
     if (mounted) setState(() => _message = 'Подключён лучший проверенный маршрут: ${best.name} • ${best.ping} ms');
   }
 
