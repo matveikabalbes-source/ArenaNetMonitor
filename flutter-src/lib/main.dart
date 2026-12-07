@@ -88,7 +88,8 @@ class _DashboardState extends State<Dashboard> {
   bool get _isPinned => _pinnedProfileId != null;
 
   bool get _connected => _status == SingBoxConnectionStatus.connected;
-  bool get _gameSeen => _gameConnections.isNotEmpty;
+  bool _gameTrafficCaptured = false;
+  bool get _gameSeen => _gameTrafficCaptured;
 
   @override
   void initState() {
@@ -175,6 +176,7 @@ class _DashboardState extends State<Dashboard> {
     if (_connectionTotals.length > 5000) _connectionTotals.clear();
 
     final signature = game.map((c) => '${c.network}:${c.displayDestination} via ${c.outbound}').toSet().join(' | ');
+    if (game.isNotEmpty) _gameTrafficCaptured = true;
     if (game.isNotEmpty && !_baselineStarted) {
       _baselineStarted = true;
       _sessionStarted ??= DateTime.now();
@@ -276,9 +278,16 @@ class _DashboardState extends State<Dashboard> {
       setState(() => _message = 'Сначала добавь VPN-профили через кнопку +');
       return;
     }
-    setState(() { _scanning = true; _message = 'Предварительно проверяем маршруты…'; _probeResults.clear(); });
+    if (_gameConnections.any((c) => c.isActive)) {
+      setState(() => _message = 'Сначала выйди из матча. Для проверки кандидатов VPN временно перезапустится.');
+      return;
+    }
+    final restoreId = _selectedProfileId;
+    setState(() { _scanning = true; _message = 'Останавливаем туннель для независимой проверки маршрутов…'; _probeResults.clear(); });
     _event('CANDIDATE_SCAN_STARTED count=${candidates.length}');
     try {
+      if (_connected) await SingBox.instance.disconnect();
+      if (mounted) setState(() => _message = 'Проверяем профили через отдельный тестовый туннель…');
       final results = await SingBox.instance.pingServers(
         candidates,
         method: SingBoxPingMethod.proxyHead,
@@ -290,10 +299,22 @@ class _DashboardState extends State<Dashboard> {
         _event('PREFILTER id=${result.serverId} success=${result.success} ms=${result.ping} method=${result.method.name} error=${result.errorMessage ?? ''}');
       }
       final successful = results.where((r) => r.success).length;
-      if (mounted) setState(() => _message = 'Предварительная проверка завершена: ответили $successful из ${candidates.length}. Это проверка прокси, не игровой ping.');
+      if (restoreId != null) {
+        final restore = await SingBox.instance.getServerConfig(restoreId);
+        if (restore != null) await SingBox.instance.connectToServer(restore);
+      }
+      if (mounted) setState(() => _message = 'Проверка завершена: ответили $successful из ${candidates.length}. Исходный маршрут восстановлен. Тестовые ms — не игровой ping.');
     } catch (e) {
       _event('CANDIDATE_SCAN_ERROR $e');
       if (mounted) setState(() => _message = 'Ошибка проверки маршрутов: $e');
+      try {
+        if (restoreId != null) {
+          final restore = await SingBox.instance.getServerConfig(restoreId);
+          if (restore != null && !_connected) await SingBox.instance.connectToServer(restore);
+        }
+      } catch (restoreError) {
+        _event('SCAN_RESTORE_ERROR $restoreError');
+      }
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
