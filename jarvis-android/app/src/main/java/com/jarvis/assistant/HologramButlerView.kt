@@ -1,6 +1,7 @@
 package com.jarvis.assistant
 
 import android.content.Context
+import android.graphics.PixelFormat
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.Matrix
@@ -19,12 +20,15 @@ import kotlin.math.sqrt
  * Procedural real-time 3D holographic butler. All body parts are lit 3D meshes,
  * rendered with OpenGL ES 2.0; no 2D silhouette or external model download.
  */
-class HologramButlerView(context: Context) : GLSurfaceView(context) {
+class HologramButlerView(context: Context, private val report: (String) -> Unit) : GLSurfaceView(context) {
     @Volatile private var speaking = false
-    private val butlerRenderer = ButlerRenderer { speaking }
+    private val butlerRenderer = ButlerRenderer({ speaking }) { message -> post { report(message) } }
 
     init {
         setEGLContextClientVersion(2)
+        setEGLConfigChooser(8, 8, 8, 8, 16, 0)
+        holder.setFormat(PixelFormat.OPAQUE)
+        setPreserveEGLContextOnPause(true)
         setRenderer(butlerRenderer)
         renderMode = RENDERMODE_CONTINUOUSLY
         setZOrderOnTop(false)
@@ -33,7 +37,7 @@ class HologramButlerView(context: Context) : GLSurfaceView(context) {
     fun setSpeaking(value: Boolean) { speaking = value }
 }
 
-private class ButlerRenderer(private val isSpeaking: () -> Boolean) : GLSurfaceView.Renderer {
+private class ButlerRenderer(private val isSpeaking: () -> Boolean, private val report: (String) -> Unit) : GLSurfaceView.Renderer {
     private var program = 0
     private var sphere: Mesh? = null
     private var cylinder: Mesh? = null
@@ -51,6 +55,9 @@ private class ButlerRenderer(private val isSpeaking: () -> Boolean) : GLSurfaceV
     private var uLight = 0
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        try {
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
         GLES20.glClearColor(0.012f, 0.035f, 0.065f, 1f)
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glEnable(GLES20.GL_BLEND)
@@ -93,6 +100,11 @@ private class ButlerRenderer(private val isSpeaking: () -> Boolean) : GLSurfaceV
         sphere = makeSphere(24, 32)
         cylinder = makeCylinder(32)
         Matrix.setLookAtM(view, 0, 0f, 0.05f, 7.8f, 0f, 0f, 0f, 0f, 1f, 0f)
+        report("3D-голограмма: OpenGL запущен")
+        } catch (e: Throwable) {
+            report("Ошибка запуска 3D-сцены: ${e.javaClass.simpleName}: ${e.message ?: "без подробностей"}")
+            GLES20.glClearColor(0.1f, 0.0f, 0.08f, 1f)
+        }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -104,6 +116,7 @@ private class ButlerRenderer(private val isSpeaking: () -> Boolean) : GLSurfaceV
     override fun onDrawFrame(gl: GL10?) {
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
         GLES20.glUseProgram(program)
+        if (program == 0 || sphere == null || cylinder == null) return
         GLES20.glUniform3f(uLight, -3.2f, 4.5f, 5.0f)
         val t = (System.nanoTime() - started) / 1_000_000_000.0
         val talking = isSpeaking()
