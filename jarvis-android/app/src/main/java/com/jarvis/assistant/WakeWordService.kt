@@ -47,8 +47,15 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Джарвис»"))
         postStatus("Служба запущена. Инициализация TTS…")
 
-        Log.i(TAG, "Creating explicit TTS engine: $GOOGLE_TTS")
-        tts = TextToSpeech(this, this, GOOGLE_TTS)
+        val installedEngines = try {
+            TextToSpeech(this).getEngines().joinToString { it.name }
+        } catch (e: Exception) {
+            "unavailable:${e.javaClass.simpleName}"
+        }
+        report("TTS engines installed: $installedEngines")
+        report("Creating TTS with Android system default engine")
+        // Do not hard-code Google TTS: use the engine selected in Android settings.
+        tts = TextToSpeech(this, this)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {
                 report("TTS: воспроизведение началось; id=$id")
@@ -314,6 +321,5 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         private const val TAG = "JARVIS_TTS"
         private const val CHANNEL_ID = "jarvis_voice"
         private const val NOTIFICATION_ID = 1
-        private const val GOOGLE_TTS = "com.google.android.tts"
     }
 }
