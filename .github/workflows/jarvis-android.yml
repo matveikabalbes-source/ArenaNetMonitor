@@ -1,7 +1,7 @@
 name: JARVIS Android APK
 on:
   push:
-    branches: [jarvis-android]
+    branches: [jarvis-android, jarvis-clean-rebuild]
     paths:
       - 'jarvis-android/**'
       - '.github/workflows/jarvis-android.yml'
