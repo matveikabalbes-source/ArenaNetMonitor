@@ -23,7 +23,8 @@ class MainActivity : Activity() {
         override fun onReceive(context: Context?, intent: Intent?) {
             val speaking = intent?.getBooleanExtra("speaking", false) == true
             avatar.setSpeaking(speaking)
-            status.text = intent?.getStringExtra("status") ?: if (speaking) "Говорю" else "Ожидаю команду"
+            val response = intent?.getStringExtra("responseText").orEmpty()
+            status.text = if (response.isNotBlank()) (intent?.getStringExtra("status").orEmpty() + "\n" + response) else intent?.getStringExtra("status") ?: if (speaking) "Говорю" else "Ожидаю команду"
         }
     }
 
@@ -51,8 +52,11 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(91, 157, 190))
         }
-        avatar = HologramButlerView(this)
+        avatar = HologramButlerView(this) { message ->
+            runOnUiThread { if (::status.isInitialized && status.text.toString().startsWith("Готов")) status.text = message }
+        }
         avatar.setBackgroundColor(Color.rgb(3, 12, 24))
+        avatar.setEGLContextClientVersion(2)
         status = TextView(this).apply {
             text = "Готов к запуску"
             textSize = 14f
