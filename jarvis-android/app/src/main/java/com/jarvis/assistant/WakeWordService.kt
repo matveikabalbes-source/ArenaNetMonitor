@@ -134,7 +134,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     private fun restartListening(delay: Long = 700) {
         handler.removeCallbacks(resultWatchdog)
-        handler.removeCallbacksAndMessages(null)
+        // Keep the independent TTS initialization watchdog alive while restarting speech recognition.
         handler.postDelayed({
             if (recognizer != null && tts?.isSpeaking != true) {
                 listening = false
