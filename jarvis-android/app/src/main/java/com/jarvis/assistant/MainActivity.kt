@@ -32,7 +32,7 @@ class MainActivity : Activity() {
             setPadding(32, 40, 32, 24)
         }
         status = TextView(this).apply {
-            text = "Jarvis готов. Нажмите «Запустить»."
+            text = "Jarvis готов. Диагностика TTS появится здесь. Нажмите «Запустить». "
             textSize = 16f
             setTextIsSelectable(true)
         }
