@@ -47,12 +47,6 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Джарвис»"))
         postStatus("Служба запущена. Инициализация TTS…")
 
-        val installedEngines = try {
-            TextToSpeech(this).getEngines().joinToString { it.name }
-        } catch (e: Exception) {
-            "unavailable:${e.javaClass.simpleName}"
-        }
-        report("TTS engines installed: $installedEngines")
         report("Creating TTS with Android system default engine")
         // Do not hard-code Google TTS: use the engine selected in Android settings.
         tts = TextToSpeech(this, this)
@@ -149,6 +143,12 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             "unavailable:${e.javaClass.simpleName}"
         }
         report("onInit: status=$status; engine=$engineName")
+        val installedEngines = try {
+            tts?.engines?.joinToString { it.name } ?: "none"
+        } catch (e: Exception) {
+            "unavailable:${e.javaClass.simpleName}"
+        }
+        report("TTS engines installed: $installedEngines")
 
         if (status != TextToSpeech.SUCCESS) {
             ready = false
