@@ -206,7 +206,6 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     override fun onBufferReceived(buffer: ByteArray?) {}
     override fun onEndOfSpeech() { Log.i(TAG, "Speech ended") }
     override fun onEvent(eventType: Int, params: Bundle?) {}
-    override fun onPartialResults(partialResults: Bundle?) { onPartialResults(partialResults) }
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
