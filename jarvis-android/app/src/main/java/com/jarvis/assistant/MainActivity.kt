@@ -17,6 +17,7 @@ import android.widget.TextView
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
+    private lateinit var glStatus: TextView
     private lateinit var avatar: HologramButlerView
     private var receiverRegistered = false
     private val speechReceiver = object : BroadcastReceiver() {
@@ -52,11 +53,16 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             setTextColor(Color.rgb(91, 157, 190))
         }
+        glStatus = TextView(this).apply {
+            text = "3D-сцена: подготовка…"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(91, 157, 190))
+        }
         avatar = HologramButlerView(this) { message ->
-            runOnUiThread { if (::status.isInitialized && status.text.toString().startsWith("Готов")) status.text = message }
+            runOnUiThread { if (::glStatus.isInitialized) glStatus.text = message }
         }
         avatar.setBackgroundColor(Color.rgb(3, 12, 24))
-        avatar.setEGLContextClientVersion(2)
         status = TextView(this).apply {
             text = "Готов к запуску"
             textSize = 14f
@@ -79,6 +85,7 @@ class MainActivity : Activity() {
         root.addView(title)
         root.addView(subtitle)
         root.addView(avatar, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(glStatus)
         root.addView(status)
         root.addView(start, LinearLayout.LayoutParams(-1, -2))
         root.addView(stop, LinearLayout.LayoutParams(-1, -2))
