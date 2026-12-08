@@ -25,6 +25,13 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var ttsInitComplete = false
+    private val ttsInitWatchdog = Runnable {
+        if (!ttsInitComplete) {
+            publish("Android не ответил на запуск синтеза речи. Проверьте выбранный движок TTS в настройках телефона")
+            pendingSpeech?.let { publish("Текст ответа сохранён: «$it»") }
+        }
+    }
     private var waitingForCommand = false
     private var pendingSpeech: String? = null
     private var listening = false
@@ -52,6 +59,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             if (Build.VERSION.SDK_INT >= 29) startForeground(41, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) else startForeground(41, notification)
             publish("Служба активна. Запускаю синтез речи…")
             tts = TextToSpeech(this, this)
+            handler.postDelayed(ttsInitWatchdog, 9000)
             tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(id: String?) { publish("Джарвис отвечает", true) }
                 override fun onDone(id: String?) {
@@ -89,9 +97,10 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         return START_STICKY
     }
 
-    private fun publish(message: String, speaking: Boolean = false) {
+    private fun publish(message: String, speaking: Boolean = false, responseText: String? = null) {
         sendBroadcast(Intent(ACTION_SPEECH_STATE).setPackage(packageName)
-            .putExtra("speaking", speaking).putExtra("status", message))
+            .putExtra("speaking", speaking).putExtra("status", message)
+            .putExtra("responseText", responseText ?: ""))
     }
 
     private fun listen() {
@@ -183,27 +192,43 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private fun speak(text: String) {
         if (!ttsReady) {
             pendingSpeech = text
-            publish("Команда принята. Готовлю голосовой ответ…")
+            publish("Команда принята. Готовлю голосовой ответ…", responseText = text)
             return
         }
         val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_" + System.currentTimeMillis())
         if (result == TextToSpeech.ERROR) {
-            publish("Системный движок не смог произнести ответ")
+            publish("Системный движок отклонил озвучивание. Ответ показан на экране", responseText = text)
             restartListening(700)
         }
     }
 
     override fun onInit(status: Int) {
+        ttsInitComplete = true
+        handler.removeCallbacks(ttsInitWatchdog)
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale("ru", "RU"))
-            ttsReady = result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED
+            val result = tts?.setLanguage(Locale("ru", "RU")) ?: TextToSpeech.ERROR
+            ttsReady = result >= TextToSpeech.LANG_AVAILABLE
             if (ttsReady) {
                 tts?.setPitch(0.82f)
                 tts?.setSpeechRate(0.88f)
                 publish("Голосовой движок готов")
                 pendingSpeech?.let { pendingSpeech = null; speak(it) }
-            } else publish("Не установлен русский голосовой пакет. Установите русский язык в настройках синтеза речи")
-        } else publish("Не удалось запустить системный синтез речи")
+            } else {
+                publish("Русский голосовой пакет недоступен (код $result). Установите русский голос в настройках синтеза речи", responseText = pendingSpeech)
+                pendingSpeech?.let { text ->
+                    val fallback = tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.ERROR
+                    if (fallback >= TextToSpeech.LANG_AVAILABLE) {
+                        ttsReady = true
+                        tts?.setPitch(0.82f)
+                        tts?.setSpeechRate(0.88f)
+                        pendingSpeech = null
+                        speak(text)
+                    }
+                }
+            }
+        } else {
+            publish("Движок синтеза речи не запустился (код $status). Проверьте приложение «Преобразование текста в речь»", responseText = pendingSpeech)
+        }
     }
 
     override fun onReadyForSpeech(params: Bundle?) { publish(if (waitingForCommand) "Слушаю вашу команду…" else "Микрофон слушает. Скажите «Джарвис»") }
