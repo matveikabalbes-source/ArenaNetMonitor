@@ -208,12 +208,14 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 return
             }
 
+            val engineName = try { engine.defaultEngine ?: "null" } catch (e: Exception) { "unavailable:${e.javaClass.simpleName}" }
             val result = engine.speak(
                 text,
                 TextToSpeech.QUEUE_FLUSH,
                 null,
                 "jarvis_" + System.currentTimeMillis()
             )
+            Log.i("JARVIS_TTS", "speak: result=${result} (${if (result == TextToSpeech.SUCCESS) "SUCCESS" else "ERROR"}), initStatus=${ttsInitStatus}, engine=${engineName}, textLength=${text.length}")
 
             if (result != TextToSpeech.SUCCESS) {
                 Log.e("JARVIS_TTS", "speak failed: result=$result, initStatus=$ttsInitStatus")
@@ -231,16 +233,20 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         ttsInitComplete = true
         ttsInitStatus = status
         handler.removeCallbacks(ttsInitWatchdog)
+        val engineName = try { tts?.defaultEngine ?: "null" } catch (e: Exception) { "unavailable:${e.javaClass.simpleName}" }
+        Log.i("JARVIS_TTS", "onInit: status=${status} (${if (status == TextToSpeech.SUCCESS) "SUCCESS" else "ERROR"}), engine=${engineName}")
         if (status == TextToSpeech.SUCCESS) {
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
             val audioAttributesResult = tts?.setAudioAttributes(audioAttributes) ?: TextToSpeech.ERROR
+            Log.i("JARVIS_TTS", "setAudioAttributes: result=${audioAttributesResult} (${if (audioAttributesResult == TextToSpeech.SUCCESS) "SUCCESS" else "ERROR"}), initStatus=${status}, engine=${engineName}")
             if (audioAttributesResult != TextToSpeech.SUCCESS) {
-                Log.e("JARVIS_TTS", "setAudioAttributes failed: result=$audioAttributesResult, initStatus=$status")
+                Log.e("JARVIS_TTS", "setAudioAttributes failed: result=$audioAttributesResult, initStatus=$status, engine=$engineName")
             }
             val result = tts?.setLanguage(Locale("ru", "RU")) ?: TextToSpeech.ERROR
+            Log.i("JARVIS_TTS", "setLanguage(ru-RU): result=${result}, initStatus=${status}, engine=${engineName}")
             ttsReady = result >= TextToSpeech.LANG_AVAILABLE
             if (ttsReady) {
                 tts?.setPitch(0.82f)
@@ -251,6 +257,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
                 publish("Русский голосовой пакет недоступен (код $result). Установите русский голос в настройках синтеза речи", responseText = pendingSpeech)
                 pendingSpeech?.let { text ->
                     val fallback = tts?.setLanguage(Locale.getDefault()) ?: TextToSpeech.ERROR
+                    Log.i("JARVIS_TTS", "setLanguage(default=${Locale.getDefault().toLanguageTag()}): result=${fallback}, initStatus=${status}, engine=${engineName}")
                     if (fallback >= TextToSpeech.LANG_AVAILABLE) {
                         ttsReady = true
                         tts?.setPitch(0.82f)
