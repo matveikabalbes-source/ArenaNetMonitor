@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.util.Log
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -26,6 +28,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var ttsInitComplete = false
+    private var ttsInitStatus: Int? = null
     private val ttsInitWatchdog = Runnable {
         if (!ttsInitComplete) {
             publish("Android не ответил на запуск синтеза речи. Проверьте выбранный движок TTS в настройках телефона")
@@ -195,17 +198,48 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             publish("Команда принята. Готовлю голосовой ответ…", responseText = text)
             return
         }
-        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis_" + System.currentTimeMillis())
-        if (result == TextToSpeech.ERROR) {
-            publish("Системный движок отклонил озвучивание. Ответ показан на экране", responseText = text)
+
+        try {
+            val engine = tts
+            if (engine == null) {
+                Log.e("JARVIS_TTS", "speak failed: result=null, initStatus=$ttsInitStatus, reason=TextToSpeech instance is null")
+                publish("Синтез речи недоступен. Ответ показан на экране", responseText = text)
+                restartListening(700)
+                return
+            }
+
+            val result = engine.speak(
+                text,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "jarvis_" + System.currentTimeMillis()
+            )
+
+            if (result != TextToSpeech.SUCCESS) {
+                Log.e("JARVIS_TTS", "speak failed: result=$result, initStatus=$ttsInitStatus")
+                publish("Системный движок отклонил озвучивание (код $result). Ответ показан на экране", responseText = text)
+                restartListening(700)
+            }
+        } catch (e: Exception) {
+            Log.e("JARVIS_TTS", "speak exception: result=not-returned, initStatus=$ttsInitStatus", e)
+            publish("Ошибка вызова синтеза речи: ${e.javaClass.simpleName}. Ответ показан на экране", responseText = text)
             restartListening(700)
         }
     }
 
     override fun onInit(status: Int) {
         ttsInitComplete = true
+        ttsInitStatus = status
         handler.removeCallbacks(ttsInitWatchdog)
         if (status == TextToSpeech.SUCCESS) {
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            val audioAttributesResult = tts?.setAudioAttributes(audioAttributes) ?: TextToSpeech.ERROR
+            if (audioAttributesResult != TextToSpeech.SUCCESS) {
+                Log.e("JARVIS_TTS", "setAudioAttributes failed: result=$audioAttributesResult, initStatus=$status")
+            }
             val result = tts?.setLanguage(Locale("ru", "RU")) ?: TextToSpeech.ERROR
             ttsReady = result >= TextToSpeech.LANG_AVAILABLE
             if (ttsReady) {
