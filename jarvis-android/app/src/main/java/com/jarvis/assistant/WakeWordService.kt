@@ -6,6 +6,8 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -27,9 +29,13 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     private var listening = false
     private var wakeDetected = false
     private val handler = Handler(Looper.getMainLooper())
+    private lateinit var audioManager: AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus = false
 
     override fun onCreate() {
         super.onCreate()
+        audioManager = getSystemService(AudioManager::class.java)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = getSystemService(NotificationManager::class.java)
@@ -38,42 +44,32 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             )
         }
 
-        val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-                .setContentTitle("Jarvis")
-                .setContentText("Ожидаю слово «Джарвис»")
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-                .setContentTitle("Jarvis")
-                .setContentText("Ожидаю слово «Джарвис»")
-                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-                .build()
-        }
-        startForeground(NOTIFICATION_ID, notification)
+        startForeground(NOTIFICATION_ID, buildNotification("Ожидаю слово «Джарвис»"))
+        postStatus("Служба запущена. Инициализация TTS…")
 
-        Log.i(TAG, "Starting explicit TTS engine: $GOOGLE_TTS")
+        Log.i(TAG, "Creating explicit TTS engine: $GOOGLE_TTS")
         tts = TextToSpeech(this, this, GOOGLE_TTS)
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String?) {
-                Log.i(TAG, "TTS utterance started: id=$id")
+                report("TTS: воспроизведение началось; id=$id")
             }
 
             override fun onDone(id: String?) {
-                Log.i(TAG, "TTS utterance done: id=$id")
+                report("TTS: воспроизведение завершено; id=$id")
+                abandonFocus()
                 handler.post { listen() }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(id: String?) {
-                Log.e(TAG, "TTS utterance error: id=$id")
+                report("TTS: ошибка воспроизведения; id=$id")
+                abandonFocus()
                 handler.postDelayed({ listen() }, 700)
             }
 
             override fun onError(id: String?, errorCode: Int) {
-                Log.e(TAG, "TTS utterance error: id=$id, errorCode=$errorCode")
+                report("TTS: ошибка воспроизведения; id=$id; errorCode=$errorCode")
+                abandonFocus()
                 handler.postDelayed({ listen() }, 700)
             }
         })
@@ -84,7 +80,39 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             }
             handler.postDelayed({ listen() }, 500)
         } else {
-            Log.e(TAG, "Speech recognition service is not available")
+            report("Ошибка: служба распознавания речи недоступна")
+        }
+    }
+
+    private fun buildNotification(message: String): Notification {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("Jarvis")
+                .setContentText(message)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .build()
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+                .setContentTitle("Jarvis")
+                .setContentText(message)
+                .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                .build()
+        }
+    }
+
+    private fun report(message: String) {
+        Log.i(TAG, message)
+        postStatus(message)
+    }
+
+    private fun postStatus(message: String) {
+        val intent = Intent(ACTION_TTS_STATUS).setPackage(packageName)
+            .putExtra(EXTRA_STATUS, message)
+        sendBroadcast(intent)
+        if (::audioManager.isInitialized) {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.notify(NOTIFICATION_ID, buildNotification(message.take(100)))
         }
     }
 
@@ -102,7 +130,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             Log.i(TAG, "Speech recognition listening")
         } catch (e: Exception) {
             listening = false
-            Log.e(TAG, "startListening failed: ${e.javaClass.simpleName}: ${e.message}", e)
+            report("startListening: ошибка ${e.javaClass.simpleName}: ${e.message}")
             handler.postDelayed({ listen() }, 1200)
         }
     }
@@ -113,50 +141,112 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
         } catch (e: Exception) {
             "unavailable:${e.javaClass.simpleName}"
         }
-        Log.i(TAG, "onInit: status=$status, engine=$engineName")
+        report("onInit: status=$status; engine=$engineName")
 
         if (status != TextToSpeech.SUCCESS) {
             ready = false
-            Log.e(TAG, "TTS initialization failed: status=$status, engine=$engineName")
+            report("TTS init FAILED: code=$status; engine=$engineName")
             return
         }
 
-        val audioAttributes = AudioAttributes.Builder()
+        val attributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
-        val audioResult = tts?.setAudioAttributes(audioAttributes) ?: TextToSpeech.ERROR
-        Log.i(TAG, "setAudioAttributes result=$audioResult, engine=$engineName")
+        val attributesResult = tts?.setAudioAttributes(attributes) ?: TextToSpeech.ERROR
+        report("setAudioAttributes: code=$attributesResult; engine=$engineName")
 
         val languageResult = tts?.setLanguage(Locale("ru", "RU")) ?: TextToSpeech.ERROR
-        Log.i(TAG, "setLanguage(ru-RU) result=$languageResult, engine=$engineName")
+        report("setLanguage(ru-RU): code=$languageResult; engine=$engineName")
         ready = languageResult >= TextToSpeech.LANG_AVAILABLE
 
         if (ready) {
-            pending?.let {
+            report("TTS готов; язык принят (code=$languageResult); engine=$engineName")
+            pending?.let { queued ->
                 pending = null
-                speak(it)
+                speak(queued)
             }
         } else {
-            Log.e(TAG, "Russian voice is unavailable: result=$languageResult, engine=$engineName")
+            report("Русский голос недоступен: setLanguage code=$languageResult; engine=$engineName")
         }
     }
 
+    private fun requestFocus(): Int {
+        val speechAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(speechAttributes)
+                .setOnAudioFocusChangeListener { change ->
+                    report("audioFocus changed: code=$change")
+                }
+                .setAcceptsDelayedFocusGain(false)
+                .build()
+            focusRequest = request
+            audioManager.requestAudioFocus(request)
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.requestAudioFocus(
+                null,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+            )
+        }
+        hasAudioFocus = result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        report("requestAudioFocus(AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK): code=$result; granted=$hasAudioFocus")
+        return result
+    }
+
+    private fun abandonFocus() {
+        if (!hasAudioFocus) return
+        val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) } ?: AudioManager.AUDIOFOCUS_REQUEST_FAILED
+        } else {
+            @Suppress("DEPRECATION")
+            audioManager.abandonAudioFocus(null)
+        }
+        hasAudioFocus = false
+        report("abandonAudioFocus: code=$result")
+    }
+
     private fun speak(text: String) {
+        val engineName = try {
+            tts?.defaultEngine ?: "null"
+        } catch (e: Exception) {
+            "unavailable:${e.javaClass.simpleName}"
+        }
+        report("speak requested: engine=$engineName; ready=$ready; textLength=${text.length}")
+
         if (!ready) {
             pending = text
-            Log.w(TAG, "TTS not ready; queued text. init engine=${tts?.defaultEngine}")
+            report("speak deferred: TTS not ready; engine=$engineName")
             return
         }
-        val result = tts?.speak(
-            text,
-            TextToSpeech.QUEUE_FLUSH,
-            null,
-            "jarvis_${System.currentTimeMillis()}"
-        ) ?: TextToSpeech.ERROR
-        Log.i(TAG, "speak result=$result, engine=${tts?.defaultEngine}, textLength=${text.length}")
-        if (result != TextToSpeech.SUCCESS) {
-            Log.e(TAG, "speak rejected: result=$result")
+
+        val focusResult = requestFocus()
+        if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            report("speak NOT called: audio focus denied; focusCode=$focusResult; engine=$engineName")
+            handler.postDelayed({ listen() }, 700)
+            return
+        }
+
+        val speakResult = try {
+            tts?.speak(
+                text,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "jarvis_${System.currentTimeMillis()}"
+            ) ?: TextToSpeech.ERROR
+        } catch (e: Exception) {
+            report("speak threw ${e.javaClass.simpleName}: ${e.message}; engine=$engineName")
+            TextToSpeech.ERROR
+        }
+        report("speak: code=$speakResult; engine=$engineName; textLength=${text.length}")
+        if (speakResult != TextToSpeech.SUCCESS) {
+            abandonFocus()
             handler.postDelayed({ listen() }, 700)
         }
     }
@@ -166,7 +256,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             ?.firstOrNull().orEmpty().lowercase(Locale("ru", "RU"))
         if ("джарвис" in text && !wakeDetected) {
             wakeDetected = true
-            Log.i(TAG, "Wake word detected in partial result")
+            report("Wake word detected")
             rec?.stopListening()
             speak("Слушаю")
         }
@@ -178,16 +268,12 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
             ?.firstOrNull().orEmpty()
         if (wakeDetected) {
             wakeDetected = false
-            Log.i(TAG, "Final result received after wake word")
+            report("Final result received after wake word")
             return
         }
-
         if (text.isNotBlank()) {
-            if ("джарвис" in text.lowercase(Locale("ru", "RU"))) {
-                speak("Слушаю")
-            } else {
-                speak("Вы сказали: $text")
-            }
+            if ("джарвис" in text.lowercase(Locale("ru", "RU"))) speak("Слушаю")
+            else speak("Вы сказали: $text")
         } else {
             handler.postDelayed({ listen() }, 300)
         }
@@ -196,7 +282,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     override fun onError(error: Int) {
         listening = false
         wakeDetected = false
-        Log.w(TAG, "SpeechRecognizer error=$error")
+        report("SpeechRecognizer error=$error")
         handler.postDelayed({ listen() }, if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1600 else 800)
     }
 
@@ -209,6 +295,7 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        abandonFocus()
         rec?.cancel()
         rec?.destroy()
         rec = null
@@ -222,6 +309,8 @@ class WakeWordService : Service(), RecognitionListener, TextToSpeech.OnInitListe
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        const val ACTION_TTS_STATUS = "com.jarvis.assistant.TTS_STATUS"
+        const val EXTRA_STATUS = "status"
         private const val TAG = "JARVIS_TTS"
         private const val CHANNEL_ID = "jarvis_voice"
         private const val NOTIFICATION_ID = 1
